@@ -35,7 +35,7 @@ ROOT_SEED = 20261229
 PROBLEMS = {"monthly-K100": ("monthly-K100", 100.), "stress-52": ("stress-52", 100.), "B-100": ("B", 100.),
             "B-80": ("B", 80.), "C-100": ("C", 100.), "C-80": ("C", 80.)}
 BUDGETS = tuple(2**k for k in (10, 12, 14, 16, 18))
-RUNS = {2**10: 64, 2**12: 64, 2**14: 64, 2**16: 32, 2**18: 32}
+RUNS = 32                                                                # of each method at each budget
 PILOT_BLOCKS = 4                                                         # 2^14 paths
 RECURSION_RUNS = 5
 GBM_LADDER = tuple(dict(points_per_sd=p, width=w) for p, w in ((1., 5.), (1.25, 6.), (1.5, 7.), (2., 8.), (3., 9.)))
@@ -94,7 +94,7 @@ def run(name, folder):
     case, strike = PROBLEMS[name]
     reference = Problem(case, (strike,)).prices[0]
     ladder = HESTON_LADDER if case in "ABCD" else GBM_LADDER
-    jobs = [(m, b, r) for m in METHODS for b in BUDGETS for r in range(RUNS[b])]
+    jobs = [(m, b, r) for m in METHODS for b in BUDGETS for r in range(RUNS)]
     jobs += [("recursion", i, r) for i in range(len(ladder)) for r in range(RECURSION_RUNS)]
     order = np.random.default_rng(stable_seed(ROOT_SEED, name, "order")).permutation(len(jobs))
     estimate(name, "smooth", BUDGETS[0], -1)                             # warm up, discarded
