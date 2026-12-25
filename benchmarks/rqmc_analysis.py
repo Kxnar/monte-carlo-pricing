@@ -132,6 +132,20 @@ def gain_table(rows):
     return gains
 
 
+def coefficient_table(rows, best):
+    """RMSE of each frozen coefficient over that of the plain Monte Carlo pilot; below 1 is better."""
+    best_sd = {(b["source"], b["n"]): b for b in best}
+    rmse = {(r["source"], r["n"], r["control"]): r["rmse"] for r in rows}
+    table = []
+    for (source, n, control), value in rmse.items():
+        if control == "rqmc_pilot" and rmse[source, n, "mc_pilot"] > ROUNDING:
+            base = rmse[source, n, "mc_pilot"]
+            table.append({"source": source, "n": n, "unit": rmse[source, n, "unit"] / base,
+                          "rqmc_pilot": value / base, "best": best_sd[source, n]["sd"] / base,
+                          "best_beta": best_sd[source, n]["beta"]})
+    return table
+
+
 def timing_table(record):
     return [{"case": c["case_id"], "n": c["n"], "method": c["method"],
              "median": float(np.median(c["seconds"])),
@@ -164,18 +178,25 @@ def markdown(summary):
         for g in gains:
             lines.append(f"| {case} | {g['n']} | {LABELS[g['source']]} | {g['over_mc_no_control']:.2f} | "
                          f"{g['over_mc_both_with_control']:.2f} | {g['from_adding_control']:.2f} |")
+    lines += ["", "## Choice of control coefficient: RMSE over that of the plain Monte Carlo pilot coefficient", "",
+              "'best' uses the evaluation data itself, so it is a bound and not a method.", "",
+              "| case | n | method | beta = 1 | RQMC pilot | best | best beta |", "|---|---|---|---|---|---|---|"]
+    for case, rows in summary["coefficients"].items():
+        for r in rows:
+            lines.append(f"| {case} | {r['n']} | {LABELS[r['source']]} | {r['unit']:.3f} | "
+                         f"{r['rqmc_pilot']:.3f} | {r['best']:.3f} | {r['best_beta']:.3f} |")
     lines.append("")
     for case, rows in summary["coverage"].items():
         lines += [f"## {case}: coverage of the nominal 95% interval, and choice of coefficient", "",
-                  "| method | n | control | beta | RMSE | bias z | skewness | R=8 | R=16 | R=32 |",
-                  "|---|---|---|---|---|---|---|---|---|---|"]
+                  "| method | n | control | beta | RMSE | bias z | skewness | excess kurtosis | R=8 | R=16 | R=32 |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
         for r in rows:
             head = (f"| {LABELS[r['source']]} | {r['n']} | {r['control']} | {r['coefficient']:.4f} "
                     f"| {r['rmse']:.3e} | ")
             if "note" in r:
-                lines.append(head + f"{r['note']} | | | | |")
+                lines.append(head + f"{r['note']} | | | | | |")
                 continue
-            lines.append(head + f"{r['bias_z']:.1f} | {r['skewness']:.1f} | " + " | ".join(
+            lines.append(head + f"{r['bias_z']:.1f} | {r['skewness']:.1f} | {r['excess_kurtosis']:.1f} | " + " | ".join(
                 f"{100 * c['covered']:.1f} [{100 * c['wilson'][0]:.1f}, {100 * c['wilson'][1]:.1f}]"
                 for c in r["coverage"]) + " |")
         lines.append("")
@@ -240,7 +261,8 @@ def main():
                "variance_shares": {case: variance_shares(r) for case, r in accuracy.items()},
                "gains": {case: gain_table(rows) for case, rows in coverage_rows.items()},
                "coverage": coverage_rows,
-               "best_coefficients": {case: best_coefficients(r) for case, r in coverage.items()},
+               "coefficients": {case: coefficient_table(coverage_rows[case], best_coefficients(r))
+                                for case, r in coverage.items()},
                "timings": timings}
     (folder / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     (folder / "summary.md").write_text(markdown(summary), encoding="utf-8", newline="\n")
