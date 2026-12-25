@@ -1,7 +1,8 @@
 """How much noise is left after splitting off the exactly known part of an Asian put?
 
-    python benchmarks/split_study.py variance --output DIR      (also: law, band, bias, coverage)
-    python benchmarks/split_study.py table --output DIR         (Markdown tables of what is there)
+    python benchmarks/split_study.py variance --output results/split-v1        (also: band, bias, coverage)
+    python benchmarks/split_study.py law --output results/scaling-law-v1
+    python benchmarks/split_study.py table --output DIR                        (the tables of either folder)
 
 Contracts: the five GBM cases of the workbench with more than one fixing, and the
 Heston cases A to D of heston_reference.py at every strike. Methods:
@@ -26,6 +27,7 @@ Results are written one file per stage and case; finished files are skipped.
 """
 import argparse
 from dataclasses import replace
+from fractions import Fraction
 from functools import cached_property
 import json
 import math
@@ -285,6 +287,28 @@ def law(name):
                 paths=4*GROUPS*BLOCK, slopes=slopes)
 
 
+def law_tables(gbm, *heston, head, number, digits):
+    print("Predicted and simulated gains under GBM (jackknife standard error)")
+    head("Volatility", *(f"{m}, {kind}" for m in gbm["methods"] for kind in ("predicted", "simulated")))
+    for r in gbm["rows"]:
+        print(f"| {r['model']['volatility']} | "+" | ".join(f"{digits(p, 4)} | {number(x, e)}" for p, x, e in
+              zip(r["predicted"], r["simulated"], r["simulated_error"]))+" |")
+    print("\nSimulated gains under Heston, variance process multiplied by a constant")
+    head("Case", "Multiple", "total variance", *gbm["methods"])
+    for case, record in zip(("B", "C"), heston):
+        for r in record["rows"]:
+            print(f"| {case} | {Fraction(r['model']['scale'])} | {r['total_variance']:.2g} | "
+                  + " | ".join(number(x, e) for x, e in zip(r["simulated"], r["simulated_error"]))+" |")
+    print("\nSlope of log gain against log total variance between neighbouring rows (standard error)")
+    head("Family", "from", "to", *gbm["methods"])
+    for name, record in zip(LAWS, (gbm, *heston)):
+        for r, s in zip(record["rows"], record["rows"][1:]):
+            step = math.log(s["total_variance"]/r["total_variance"])
+            cells = [f"{math.log(y/x)/step:.2f} ({math.hypot(d/x, e/y)/step:.2f})" for x, y, d, e in
+                     zip(r["simulated"], s["simulated"], r["simulated_error"], s["simulated_error"])]
+            print(f"| {name} | {r['total_variance']:.2g} | {s['total_variance']:.2g} | "+" | ".join(cells)+" |")
+
+
 def table(folder):
     load = lambda stage, case: json.loads((folder/f"{stage}-{case}.json").read_text(encoding="utf-8"))
     def head(*names):
@@ -295,15 +319,10 @@ def table(folder):
         """x to the digits its standard error supports, at least two, and the error."""
         return f"{digits(x, max(2, 1+math.floor(math.log10(x))-math.floor(math.log10(e))))} ({digits(e, 2)})"
 
-    law = load("law", "gbm")
-    print("Predicted and simulated gains under GBM (jackknife standard error)")
-    head("Volatility", *(f"{m}, {kind}" for m in law["methods"] for kind in ("predicted", "simulated")))
-    for r in law["rows"]:
-        print(f"| {r['model']['volatility']} | "+" | ".join(f"{digits(p, 4)} | {number(x, e)}" for p, x, e in
-              zip(r["predicted"], r["simulated"], r["simulated_error"]))+" |")
-
-    print("\nThe same for the five contracts of the workbench, which have interest, dividends and uneven dates")
-    head("Case", *(f"{m}, {kind}" for m in law["methods"] for kind in ("predicted", "simulated")))
+    if (folder/"law-gbm.json").exists():
+        return law_tables(*(load("law", name) for name in LAWS), head=head, number=number, digits=digits)
+    print("Predicted and simulated gains on the five GBM contracts (jackknife standard error)")
+    head("Case", *(f"{m}, {kind}" for m in ("geometric", "split", "smooth") for kind in ("predicted", "simulated")))
     for case, (model, contract) in GBM_CASES.items():
         r = load("variance", case)
         print(f"| {case} | "+" | ".join(f"{digits(p, 4)} | {number(r['reduction'][0][i], r['reduction_error'][0][i])}"
