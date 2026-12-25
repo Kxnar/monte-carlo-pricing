@@ -70,7 +70,7 @@ $$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2
 
 ![Predicted and simulated gains](../results/split-v1/law.svg)
 
-Terms of relative order `σ√T` are dropped, and at 80% volatility the prediction is still within 10%. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
+Terms of relative order `σ√T` are dropped, and at 80% volatility the prediction is still within 10%. I derived these orders here. A short literature search did not turn them up, but they may well be known. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
 
 ## 5. What is unbiased, and for what
 
