@@ -31,7 +31,9 @@ Spot is 100.
 |---|---:|---:|---:|---:|---:|---:|
 | D | 0.533761815 | 2.118527618 | 5.816439260 | 12.455157143 | 22.161808576 | 2.4e-10 |
 
-"Largest change" compares the base run with runs that refine one setting at a time: the frequency cut-off, the number of variance nodes, the width of the grid and, in case C, the upper limit on the variance. It is evidence of convergence and not a proven bound. The grid step `h` stayed at 0.1 and was not part of this ladder.
+"Largest change" compares the base run with runs that refine one setting at a time: the frequency cut-off, the number of variance nodes, the width of the grid and, in case C, the upper limit on the variance. It is evidence of convergence and not a proven bound.
+
+The step `h` of the final integral was checked afterwards, with `--grid-step`, because the ladder had left it out. Going from the 0.1 used here to 0.07 changes no price by more than 5.1e-12 in any case. Coarser steps of 0.14 and 0.2 give errors of about 4e-8 and 3e-5, the exponential fall expected of the trapezoidal rule. These runs are in `step-A.json` to `step-D.json`.
 
 ## Independent simulation
 
