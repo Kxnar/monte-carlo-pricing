@@ -15,6 +15,9 @@ from pathlib import Path
 
 import numpy as np
 
+from mcpricing.qmc import CONSTRUCTIONS, average_variance_shares
+from mcpricing.workbench import _decode_asian
+
 BOOTSTRAPS = 4000
 BOOTSTRAP_SEED = 20261226
 SLOPE_N_MIN = 1024          # slopes are fitted on n >= 1024, away from the small-n regime
@@ -107,6 +110,28 @@ def best_coefficients(record):
     return rows
 
 
+def variance_shares(record):
+    """Share of Var(arithmetic average) explained by the first 1, 2, 3 coordinates (exact)."""
+    model, contract = _decode_asian(record["case"])
+    return {c: average_variance_shares(model, contract, c)["cumulative"] for c in CONSTRUCTIONS}
+
+
+def gain_table(rows):
+    """RMSE ratios at equal n from the 32,000 coverage observations; above 1 means the second wins."""
+    rmse = {(r["source"], r["control"], r["n"]): r["rmse"] for r in rows}
+    gains = []
+    for n in sorted({r["n"] for r in rows}):
+        if rmse["mc", "mc_pilot", n] < ROUNDING:
+            continue
+        for source in SOURCES:
+            gain = {"n": n, "source": source,
+                    "over_mc_no_control": rmse["mc", "none", n] / rmse[source, "none", n],
+                    "over_mc_both_with_control": rmse["mc", "mc_pilot", n] / rmse[source, "mc_pilot", n],
+                    "from_adding_control": rmse[source, "none", n] / rmse[source, "mc_pilot", n]}
+            gains.append(gain)
+    return gains
+
+
 def timing_table(record):
     return [{"case": c["case_id"], "n": c["n"], "method": c["method"],
              "median": float(np.median(c["seconds"])),
@@ -126,6 +151,20 @@ def markdown(summary):
             lines.append(f"| {LABELS[r['source']]} | {r['control']} | "
                          + " | ".join(f"{v:.2e}" for v in r["rmse"]) + f" | {slope} |")
         lines.append("")
+    lines += ["## Share of the variance of the arithmetic average in the first 1, 2, 3 coordinates", "",
+              "Exact closed Sobol' index Var(E[average | z_1..z_k]) / Var(average).", "",
+              "| case | increments | bridge | pca |", "|---|---|---|---|"]
+    for case, shares in summary["variance_shares"].items():
+        lines.append(f"| {case} | " + " | ".join(
+            ", ".join(f"{100 * v:.2f}%" for v in shares[c]) for c in CONSTRUCTIONS) + " |")
+    lines += ["", "## RMSE ratios at equal n (32,000 observations; control = plain Monte Carlo pilot)", "",
+              "| case | n | method | over MC, no control | over MC, both with control | from adding the control |",
+              "|---|---|---|---|---|---|"]
+    for case, gains in summary["gains"].items():
+        for g in gains:
+            lines.append(f"| {case} | {g['n']} | {LABELS[g['source']]} | {g['over_mc_no_control']:.2f} | "
+                         f"{g['over_mc_both_with_control']:.2f} | {g['from_adding_control']:.2f} |")
+    lines.append("")
     for case, rows in summary["coverage"].items():
         lines += [f"## {case}: coverage of the nominal 95% interval, and choice of coefficient", "",
                   "| method | n | control | beta | RMSE | bias z | skewness | R=8 | R=16 | R=32 |",
@@ -195,9 +234,12 @@ def main():
     if len(hashes) > 1:
         print("warning: accuracy and coverage files come from different source versions")
     rng = np.random.default_rng(BOOTSTRAP_SEED)
+    coverage_rows = {case: coverage_table(r) for case, r in coverage.items()}
     summary = {"slope_n_min": SLOPE_N_MIN, "bootstraps": BOOTSTRAPS,
                "accuracy": {case: rmse_table(r, rng) for case, r in accuracy.items()},
-               "coverage": {case: coverage_table(r) for case, r in coverage.items()},
+               "variance_shares": {case: variance_shares(r) for case, r in accuracy.items()},
+               "gains": {case: gain_table(rows) for case, rows in coverage_rows.items()},
+               "coverage": coverage_rows,
                "best_coefficients": {case: best_coefficients(r) for case, r in coverage.items()},
                "timings": timings}
     (folder / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")

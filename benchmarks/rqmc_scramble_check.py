@@ -20,8 +20,8 @@ from mcpricing.gbm import summary_from_brownian
 from mcpricing.qmc import brownian_matrix, norm_ppf, sobol_points, sobol_uint32
 from mcpricing.workbench import file_hash
 
-LINEAR_N, LINEAR_REPLICATES = (4, 16, 64, 256), 20_000
-ASIAN_N = {"monthly-K100": (64, 256, 1024), "stress-52": (64, 256)}
+LINEAR_N, LINEAR_REPLICATES = (4, 16, 64, 256, 1024, 4096), 10_000
+ASIAN_N = {"monthly-K100": (64, 256, 1024), "stress-52": (64, 256), "one-fixing": (64, 1024, 4096)}
 ASIAN_CONSTRUCTIONS = ("increments", "pca")
 ASIAN_REPLICATES = 4000
 
