@@ -248,16 +248,20 @@ def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact
                          discount*math.sqrt(float(moments.covariance[0, 0])/n_paths), known, n_paths)
 
 
-def geometric_control_gain(model, contract, *, points=20001):
-    """Leading-order variance reduction of the geometric put as a control, under GBM.
+def predicted_gains(model, contract, *, points=20001):
+    """Leading-order variance reductions under GBM: (geometric control, split, smoothed split).
 
     With V the variance of the log-prices across the fixings of one path,
-    A = G (1 + V / 2 + ...), so where G < K the two puts differ by about G V / 2.
-    Given log G, the log-prices are normal and V is a quadratic form in them, whose
-    mean and variance are known. Integrating over log G gives the variance left by
-    the best coefficient. Paths with G < K < A are treated as if the put were
-    K - A there too, which costs a relative error of order sigma sqrt(T). For small
-    sigma the result is C / (sigma^2 T), with C set by the strike and the dates.
+    A = G (1 + V / 2 + ...). Given log G the log-prices are normal, so V is a quadratic
+    form in normals and its cumulants are known. For small sigma sqrt(T):
+
+    control   where G < K the two puts differ by G V / 2. One integral over log G gives the
+              variance left by the best coefficient. Order 1 / (sigma^2 T).
+    split     at G = K the band has height D = K V / 2, and G has a density f there. The
+              remainder has second moment f E[D^3] / 3. Order (sigma^2 T)^(-3/2).
+    smoothed  given V the remainder averages to f D^2 / 2. Order (sigma^2 T)^(-2).
+
+    The relative error of each is of order sigma sqrt(T).
     """
     times = np.asarray(contract.fixing_times)
     m = len(times)
@@ -265,22 +269,40 @@ def geometric_control_gain(model, contract, *, points=20001):
         raise ValueError("With one fixing the two puts are the same.")
     drift = (model.rate-model.dividend-0.5*model.volatility**2)*times
     covariance = model.volatility**2*np.minimum.outer(times, times)
-    variance = covariance.mean()
-    slope = covariance.mean(axis=1)/variance
-    rest = covariance-variance*np.outer(slope, slope)                   # of the log-prices, given log G
+    sd = math.sqrt(covariance.mean())
+    slope = covariance.mean(axis=1)/sd**2
+    rest = covariance-sd**2*np.outer(slope, slope)                      # of the log-prices, given log G
+    traces = [np.trace(np.linalg.matrix_power(rest, n)) for n in (1, 2, 3, 4)]
+
+    def moments(z):
+        """E[V], ..., E[V^4] given that log G is z standard deviations from its mean."""
+        # Deviation of each conditional mean from their average: V is the mean square.
+        offset = (drift-drift.mean())[:, None]+(slope-1)[:, None]*sd*z
+        k, image = [], offset
+        for n in (1, 2, 3, 4):
+            k.append(2**(n-1)*math.factorial(n-1)/m**n*(traces[n-1]+n*np.sum(offset*image, axis=0)))
+            image = rest @ image
+        a, b, c, d = k
+        return a, b+a*a, c+3*a*b+a**3, d+4*a*c+3*b*b+6*a*a*b+a**4
+
     z = np.linspace(-9, 9, points)
     density = np.exp(-0.5*z*z)
     density /= density.sum()
-    # Deviation of each conditional mean from their average: V is the mean square.
-    offset = (drift-drift.mean())[:, None]+(slope-1)[:, None]*math.sqrt(variance)*z
-    mean_v = (offset**2).mean(axis=0)+np.trace(rest)/m
-    variance_v = 4/m**2*np.sum(offset*(rest @ offset), axis=0)+2/m**2*np.sum(rest*rest)
-    geometric = model.spot*np.exp(drift.mean()+math.sqrt(variance)*z)
+    first, second = moments(z)[:2]
+    geometric = model.spot*np.exp(drift.mean()+sd*z)
     control = np.maximum(contract.strike-geometric, 0)
     half = 0.5*geometric*(geometric < contract.strike)
-    gap = half*mean_v
+    gap = half*first
     average = lambda x: float(density @ x)
     covary = lambda x, y: average(x*y)-average(x)*average(y)
-    noise = covary(gap, gap)+average(half**2*variance_v)
+    noise = average(half**2*second)-average(gap)**2
+    total = covary(control, control)-2*covary(control, gap)+noise
     left = noise-covary(control, gap)**2/covary(control, control)
-    return (covary(control, control)-2*covary(control, gap)+noise)/left
+
+    at_strike = (math.log(contract.strike/model.spot)-drift.mean())/sd
+    at_density = math.exp(-0.5*at_strike**2)/math.sqrt(2*math.pi)/(contract.strike*sd)
+    d2, d3, d4 = (float(x[0])*(0.5*contract.strike)**n
+                  for n, x in zip((2, 3, 4), moments(np.array([at_strike]))[1:]))
+    split = at_density*d3/3-(at_density*d2/2)**2
+    smoothed = (at_density/2)**2*(d4-d2**2)
+    return total/left, total/split, total/smoothed

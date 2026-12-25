@@ -14,7 +14,7 @@ Heston cases A to D of heston_reference.py at every strike. Methods:
 Every method estimates the same put. The controls' coefficients come from a pilot
 stream; split and smooth have none. One observation is one path. Stages:
 
-    law        GBM at the money: gain of the geometric control against its prediction
+    law        GBM at the money: gains of control, split and smooth against their predictions
     variance   variance per path and its shape, one variance step per month
     bias       smooth at 1, 2 and 4 steps per month on common noise, against the reference
     coverage   95% normal intervals of split and smooth at small sample sizes
@@ -33,7 +33,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from heston_reference import CASES as HESTON
 from mcpricing.asian import geometric_put
-from mcpricing.conditioning import (gbm_known_part, geometric_control_gain, heston_known_part, remainder,
+from mcpricing.conditioning import (gbm_known_part, heston_known_part, predicted_gains, remainder,
                                     smoothed_remainder)
 from mcpricing.convolution import asian_put_reference
 from mcpricing.gbm import GBM, AsianPut
@@ -224,19 +224,29 @@ def coverage(case):
 
 
 def law():
+    """Rows by volatility. With r = 0 only sigma^2 T matters, so this covers maturities too."""
     rows = []
     for model in LAW:
         rng, s = np.random.default_rng(stable_seed(ROOT_SEED, "law", model.volatility)), model.volatility
-        gaps, ratios = np.diff(LAW_CONTRACT.fixing_times, prepend=0.), []
-        for _ in range(GROUPS//4):
-            x = np.cumsum((model.rate-model.dividend-.5*s*s)*gaps+s*np.sqrt(gaps)
-                          * rng.standard_normal((4*BLOCK, len(gaps))), axis=1)
-            c = np.cov(np.maximum(100-100*np.exp(x).mean(axis=1), 0), np.maximum(100-100*np.exp(x.mean(axis=1)), 0))
-            ratios.append(c[0, 0]/(c[0, 0]-c[0, 1]**2/c[1, 1]))
-        rows.append(dict(volatility=s, predicted=geometric_control_gain(model, LAW_CONTRACT),
-                         simulated=float(np.mean(ratios)), simulated_error=float(np.std(ratios, ddof=1)/math.sqrt(len(ratios)))))
+        gaps, parts = np.diff(LAW_CONTRACT.fixing_times, prepend=0.)[:, None], []
+        for _ in range(GROUPS):
+            means = np.broadcast_to((model.rate-model.dividend-.5*s*s)*gaps, (len(gaps), 4*BLOCK))
+            normals = rng.standard_normal((4*BLOCK, len(gaps))).T
+            logs = np.cumsum(means+s*np.sqrt(gaps)*normals, axis=0)
+            a, g = 100*np.exp(logs).mean(axis=0), 100*np.exp(logs.mean(axis=0))
+            c = np.cov(np.maximum(100-a, 0), np.maximum(100-g, 0))
+            smooth = smoothed_remainder(100., 100., means, np.broadcast_to(s*np.sqrt(gaps), means.shape), normals)
+            parts.append((c[0, 0], c[0, 0]-c[0, 1]**2/c[1, 1], remainder(100., a, g).var(ddof=1), smooth.var(ddof=1)))
+        total = np.sum(parts, axis=0)
+        without = total-parts                                            # jackknife over groups
+        partial = without[:, :1]/without[:, 1:]
+        rows.append(dict(volatility=s, predicted=predicted_gains(model, LAW_CONTRACT), simulated=total[0]/total[1:],
+                         simulated_error=np.sqrt((GROUPS-1)*partial.var(axis=0))))
         print(rows[-1], flush=True)
-    return dict(contract=LAW_CONTRACT.__dict__, rows=rows, paths=GROUPS*BLOCK)
+    predicted, simulated = (np.log([r[k] for r in rows]) for k in ("predicted", "simulated"))
+    size = np.log([m.volatility**2*LAW_CONTRACT.maturity for m in LAW])
+    return dict(contract=LAW_CONTRACT.__dict__, methods=("geometric", "split", "smooth"), rows=rows, paths=4*GROUPS*BLOCK,
+                slopes=dict(predicted=np.polyfit(size, predicted, 1)[0], simulated=np.polyfit(size, simulated, 1)[0]))
 
 
 def main():

@@ -10,13 +10,7 @@ Let `V` be the variance of the `m` log-prices of one path around their own mean.
 
 $$A = G\left(1+\tfrac12V+\cdots\right).$$
 
-Where both puts pay, they differ by about `GV/2`. The log-prices move by an amount of order `σ√T`, so `V` is of order `σ²T`, and so is the noise left by the control. The noise of the payoff itself is of order `σ√T`. The variance ratio is therefore
-
-$$\frac{\operatorname{Var}(\text{put})}{\operatorname{Var}(\text{put with control})}\approx\frac{C}{\sigma^2T}.$$
-
-Under GBM the constant can be computed. Given `log G`, the log-prices are normal and `V` is a quadratic form in them with known mean and variance, so one integral over `log G` gives `C`. That is `geometric_control_gain`. At the money with twelve monthly fixings and no interest, `C` is about 58.
-
-So the gain falls as volatility and maturity rise. A ratio measured in one mild case says little about another.
+Where both puts pay, they differ by about `GV/2`. The log-prices move by an amount of order `σ√T`, so `V` is of order `σ²T`, and so is the noise left by the control. The noise of the payoff itself is of order `σ√T`. The variance reduction is therefore of order `1/(σ²T)`: it falls as volatility and maturity rise. A ratio measured in one mild case says little about another.
 
 ## 2. The split
 
@@ -54,13 +48,37 @@ $$\int_{x_A}^{x_G}(A(x)-K)\,\varphi(x)\,dx .$$
 
 Replacing a random variable by its conditional mean never raises the variance and leaves the expectation unchanged. Dingeç, Sak and Hörmann (2015) combine a control variate with conditional Monte Carlo for Asian options in this way, under Lévy, Heston and regime-switching models.
 
-## 4. What is unbiased, and for what
+## 4. How the three gains scale
+
+Each step improves the power of `σ²T`, not only the constant. Under GBM the leading terms can be computed without simulation. Given `log G` the log-prices are normal, so `V` is a quadratic form in normals, and its moments follow from its cumulants.
+
+Let `f` be the density of `G` at the strike and `D = KV/2` the height of the band `A - G` there, with `V` taken given `G = K`.
+
+- **Control.** The noise is `GV/2` on the paths that end in the money. Integrating over `log G` gives the variance that the best coefficient leaves.
+- **Split.** With `G = K - y`, the remainder is `D - y` for `0 < y < D`. Its second moment is `f E[D³]/3`. Since `f` is of order `1/(σ√T)` and `D` of order `σ²T`, this is of order `(σ√T)^5`.
+- **Smoothed split.** Averaging over `y` as well leaves `f D²/2` on every path, whose variance is `f² Var(D²)/4`, of order `(σ√T)^6`.
+
+Divided into the variance of the payoff, which is of order `(σ√T)²`, these give gains of order
+
+$$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2}.$$
+
+`predicted_gains` computes the constants. There is nothing to fit. Here is the at-the-money case with twelve monthly fixings, one year and no interest (`results/split-v1/law-gbm.json`, 2^20 paths per row, jackknife standard errors):
+
+| Volatility | Control: predicted, simulated | Split: predicted, simulated | Smoothed: predicted, simulated |
+|---:|---:|---:|---:|
+@@TABLE@@
+
+![Predicted and simulated gains](../results/split-v1/law.svg)
+
+Terms of relative order `σ√T` are dropped, and at 80% volatility the prediction is still within 10%. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
+
+## 5. What is unbiased, and for what
 
 - One observation is one path. Standard errors are the usual ones.
 - The known part belongs to the continuous-time model. The remainder is simulated with a finite number of variance steps, so the estimator is biased by the time-stepping error of the remainder alone.
 - Under GBM the paths are exact and there is no such bias.
 
-## 5. Where it stops working
+## 6. Where it stops working
 
 - **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.
 - **Long maturities.** `V` grows with `T`, the band widens and the gain falls.

@@ -2,9 +2,8 @@ import math
 import unittest
 import numpy as np
 
-from mcpricing.conditioning import (_check_moments, _joint_transforms, gbm_known_part,
-                                    geometric_control_gain, heston_known_part,
-                                    price_heston_asian, remainder, smoothed_remainder)
+from mcpricing.conditioning import (_check_moments, _joint_transforms, gbm_known_part, heston_known_part,
+                                    predicted_gains, price_heston_asian, remainder, smoothed_remainder)
 from mcpricing.convolution import asian_put_reference
 from mcpricing.gbm import GBM, AsianPut
 from mcpricing.heston import Heston, _riccati, heston_geometric_put, log_geometric_transform
@@ -102,21 +101,27 @@ def conditional_law(model, times, n, rng, scheme="exact", steps=1):
     return [np.array(x)[:, 0] for x in zip(*return_moments(model, times, (steps,), n, rng, scheme))]
 
 
-class ControlGainTests(unittest.TestCase):
-    def test_prediction_against_simulation(self):
-        rng = np.random.default_rng(12)
+class PredictedGainTests(unittest.TestCase):
+    def test_against_simulation(self):
+        rng, gaps = np.random.default_rng(12), np.diff(MONTHLY, prepend=0.)[:, None]
         for volatility, strike in ((.1, 100.), (.2, 110.), (.4, 100.)):
             model, contract = GBM(volatility=volatility), AsianPut(strike, MONTHLY, 1.)
-            a, g = gbm_averages(model, MONTHLY, 200000, rng)
+            means = np.broadcast_to((model.rate-.5*volatility**2)*gaps, (len(gaps), 200000))
+            sds = np.broadcast_to(volatility*np.sqrt(gaps), means.shape)
+            normals = rng.standard_normal(means.shape)
+            logs = np.cumsum(means+sds*normals, axis=0)
+            a, g = 100*np.exp(logs).mean(axis=0), 100*np.exp(logs.mean(axis=0))
             c = np.cov(np.maximum(strike-a, 0), np.maximum(strike-g, 0))
-            simulated = c[0, 0]/(c[0, 0]-c[0, 1]**2/c[1, 1])
-            self.assertAlmostEqual(geometric_control_gain(model, contract)/simulated, 1, delta=.12)
+            left = (c[0, 0]-c[0, 1]**2/c[1, 1], remainder(strike, a, g).var(),
+                    smoothed_remainder(100., strike, means, sds, normals).var())
+            for predicted, variance, tolerance in zip(predicted_gains(model, contract), left, (.12, .25, .12)):
+                self.assertAlmostEqual(predicted*variance/c[0, 0], 1, delta=tolerance)
 
-    def test_inverse_square_law(self):
-        gain = lambda s: geometric_control_gain(GBM(volatility=s, rate=0.), AsianPut(100., MONTHLY, 1.))*s*s
-        self.assertAlmostEqual(gain(.01)/gain(.02), 1, delta=1e-3)
+    def test_orders(self):
+        gain = lambda s: np.array(predicted_gains(GBM(volatility=s, rate=0.), AsianPut(100., MONTHLY, 1.)))
+        np.testing.assert_allclose(np.log2(gain(.0005)/gain(.001)), (2, 3, 4), atol=2e-3)
         with self.assertRaises(ValueError):
-            geometric_control_gain(GBM(), AsianPut(100., (1.,), 1.))
+            predicted_gains(GBM(), AsianPut(100., (1.,), 1.))
 
 
 class SmoothedRemainderTests(unittest.TestCase):
