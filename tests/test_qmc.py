@@ -264,7 +264,7 @@ class RQMCEstimatorTests(unittest.TestCase):
 
     def test_block_size_invariance(self):
         ctrl = fixed_control(self.model, self.contract, 1.0)
-        a = price_asian_rqmc(self.model, self.contract, 128, 8, 55, "bridge", control=ctrl, block_size=7)
+        a = price_asian_rqmc(self.model, self.contract, 128, 8, 55, "bridge", control=ctrl, block_size=8)
         b = price_asian_rqmc(self.model, self.contract, 128, 8, 55, "bridge", control=ctrl, block_size=32)
         c = price_asian_rqmc(self.model, self.contract, 128, 8, 55, "bridge", control=ctrl, block_size=4096)
         for other in (b, c):
@@ -291,6 +291,8 @@ class RQMCEstimatorTests(unittest.TestCase):
             price_asian_rqmc(self.model, self.contract, 32, 8, 43, "pca", confidence=1.0)
         with self.assertRaises(ValueError):
             price_asian_rqmc(self.model, self.contract, 32, 8, 43, "pca", control=1.0)
+        with self.assertRaises(ValueError):
+            price_asian_rqmc(self.model, self.contract, 32, 8, 43, "pca", block_size=7)
 
 
 if __name__ == "__main__":

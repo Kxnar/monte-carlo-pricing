@@ -30,8 +30,8 @@ import numpy as np
 from mcpricing.asian import fit_control, geometric_put, price_asian
 from mcpricing.convolution import asian_put_reference
 from mcpricing.gbm import path_summaries
-from mcpricing.qmc import (CONSTRUCTIONS, _rqmc_randomisation_means, fit_rqmc_control,
-                           price_asian_rqmc, student_t_critical)
+from mcpricing.qmc import (CONSTRUCTIONS, fit_rqmc_control, price_asian_rqmc, randomisation_means,
+                           student_t_critical)
 from mcpricing.workbench import _decode_asian, asian_cases, file_hash
 
 ROOT_SEED = 20261225
@@ -59,6 +59,8 @@ CASES = {case["case_id"]: case for case in asian_cases()}
 REPOSITORY = Path(__file__).resolve().parents[1]
 HASHED = ("benchmarks/rqmc_study.py", "mcpricing/qmc.py", "mcpricing/asian.py", "mcpricing/gbm.py",
           "mcpricing/convolution.py", "mcpricing/workbench.py", "mcpricing/data/joe_kuo_260.txt")
+# Hashed on import, so a file edited during a long run cannot be recorded as the one that ran.
+SOURCE_SHA256 = {name: file_hash(REPOSITORY / name) for name in HASHED}
 
 
 def seed_for(stream, case_id, source, n):
@@ -72,7 +74,7 @@ def provenance():
     return {"command": [Path(sys.executable).name, "-m", "benchmarks.rqmc_study", *sys.argv[1:]],
             "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "commit": commit.stdout.strip(),
-            "source_sha256": {name: file_hash(REPOSITORY / name) for name in HASHED},
+            "source_sha256": SOURCE_SHA256,
             "python": platform.python_version(), "numpy": np.__version__,
             "platform": platform.platform(), "processor": platform.processor(),
             "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS"),
@@ -82,8 +84,7 @@ def provenance():
 def payoff_means(source, model, contract, n, replicates, seed):
     """Rows (A, G): mean arithmetic and geometric payoff of each observation."""
     if source != "mc":
-        return np.column_stack(_rqmc_randomisation_means(
-            model, contract, n, replicates, seed, source, BLOCK, include_geometric=True))
+        return np.column_stack(randomisation_means(model, contract, n, replicates, seed, source, BLOCK))
     rng = np.random.default_rng(seed)
     out = np.zeros((replicates, 2))
     for r in range(replicates):
