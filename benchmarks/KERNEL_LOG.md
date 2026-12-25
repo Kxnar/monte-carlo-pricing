@@ -66,3 +66,23 @@ At 52 fixings, 262,144 paths, 1 thread (`ns / path-fixing`, median over 11 inter
 5. **IID early-exit check**: Because $S_j > 0$, `arith_sum` is monotone increasing; for deep-OTM IID puts, skipping remaining fixings once all lanes in a tile exceed `strike_scaled` is exact (invalid for `geometric_cv` because $G \le A$). Measure whether a coarse check (e.g., every 8 fixings) pays off on ATM `K = 100` or only OTM strikes.
 6. **ARM64 NEON backend**: Instantiate `native/kernel_impl.hpp` with a `NeonSimd` (`float64x2_t`, `width=2`) wrapper for macOS Apple Silicon without duplicating any path logic.
 7. **Do not repeat**: Replacing `vpsrlq` with `vpblendd` + odd-lane keys in AVX2 Philox4x32-10 (`v2`) — already measured as a clear regression on Comet Lake/Skylake.
+
+# Pass 2
+
+## Review of pass 1: defects fixed
+
+| Defect | Consequence | Fix | Check |
+|---|---|---|---|
+| Inline functions and `std::vector<double>` members compiled in the AVX2 unit had external linkage, as in the baseline units | The linker keeps one copy. Pass 1 worked because the scalar object came first; with the AVX2 object first, `inv_norm_cdf_scalar`, `merge_1d`, `summarize_1d` and `vector::resize` came from it, and the scalar backend would crash without AVX | The AVX2 unit sees plain data and headers with internal linkage, uses no library templates and exports one table, `avx2_kernel` | `native/check_isa.py --reverse`, also in CI: over 100 external symbols before, 1 after; every AVX instruction of our code in the linked file belongs to `kernel_avx2` |
+| Link-time code generation (`/GL`, added by setuptools) | Object files held no machine code, so the first defect could not be seen in them | `/GL-` | as above |
+| No `try` around the work of a thread; joinable threads destroyed if a later one could not start | An exception such as `bad_alloc` ended the process | `native/parallel.hpp`; kernels no longer allocate | `test_parallel_tasks` |
+| 24 bytes kept per chunk until the end | 200 MB for 2^32 paths, growing with the run | Chunks merged in order, 65,536 at a time | by construction |
+
+Found correct: Philox counters (path in words 0 and 1, fixing pair in word 2, stream in word 3), the carry
+across 2^32 paths, one antithetic pair counted as one observation, the inverse normal in the tails, the
+CPU check. `test_observations_use_the_documented_counters` rebuilds observations from single Philox blocks on
+both streams, for 1, 3 and 12 fixings and for path numbers around 2^32 and 2^40.
+
+The parts of the C++ runtime that are linked statically (`vector_algorithms.obj`, 27 AVX instructions) choose
+their instructions at run time and are listed, not checked, by the script. The Linux branch of the script has not
+been run on this PC, which has no Linux tools; CI will be its first run.
