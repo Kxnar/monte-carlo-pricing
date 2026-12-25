@@ -1,0 +1,60 @@
+{
+ "provenance": {
+  "command": [
+   "python.exe",
+   "-m",
+   "benchmarks.rqmc_study",
+   "--parts",
+   "cells",
+   "--output",
+   "runs/rqmc-v1"
+  ],
+  "started_utc": "2026-12-25T20:11:28Z",
+  "commit": "dc34d57a64f6120093b3671dbdae03c9280e85f0",
+  "source_sha256": {
+   "benchmarks/rqmc_study.py": "40c5ce84c4fbe233619e2539cf7f4c52e8913bdee0a4d000309fa6338a6a6c4d",
+   "mcpricing/qmc.py": "148b3b88dbaee35505b303e44408fb05f01e89f2d92905cff6e5537e12721331",
+   "mcpricing/asian.py": "50480e3b5e2bd8d74d7b4f1ca93c6eb7c633cd1e9df2c7f6961c369545d5e939",
+   "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
+   "mcpricing/convolution.py": "e9565a15fea762c8179a45069c2aeec8a38a0b66f60668a3fa3c28d576664e4b",
+   "mcpricing/workbench.py": "244eec35ee76dc8a61c223727d1c37786e6769e47c3407c3df2feae43bf54ac9",
+   "mcpricing/data/joe_kuo_260.txt": "a1859df640f1b269841594e69e941819edf2ee2be6192b42f32cfbfc66bb3969"
+  },
+  "python": "3.14.6",
+  "numpy": "2.5.4",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "processor": "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
+  "openblas_num_threads": "1",
+  "root_seed": 20261225,
+  "streams": {
+   "pilot": 0,
+   "accuracy": 1,
+   "coverage": 2,
+   "timings": 3
+  },
+  "wall_seconds": 0.8248031000839546
+ },
+ "script_sha256": "1ab3ae87042ff0341cc05b8fb82a8c470a4e38236226bc2fd4db1fc10698dcc8",
+ "cells": [
+  {
+   "n": 64,
+   "nested_sd": 0.06573164625042582,
+   "first_cell_share": 0.7655444425973896
+  },
+  {
+   "n": 1024,
+   "nested_sd": 0.0026669159931373898,
+   "first_cell_share": 0.832387416493089
+  },
+  {
+   "n": 4096,
+   "nested_sd": 0.0005648577309924315,
+   "first_cell_share": 0.8522480167914029
+  },
+  {
+   "n": 65536,
+   "nested_sd": 2.6873782990964917e-05,
+   "first_cell_share": 0.8740946076189666
+  }
+ ]
+}
