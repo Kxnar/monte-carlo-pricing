@@ -331,7 +331,8 @@ def main():
         if path.exists():
             continue
         start = perf_counter()
-        result = law() if args.stage == "law" else {"variance": variance, "bias": bias, "coverage": coverage}[args.stage](case)
+        stages = dict(variance=variance, band=band, bias=bias, coverage=coverage)
+        result = law() if args.stage == "law" else stages[args.stage](case)
         write_json(path, dict(stage=args.stage, case=case, **result, root_seed=ROOT_SEED,
                               command=" ".join(sys.argv), environment=environment_metadata()))
         print(f"{args.stage} {case} {perf_counter()-start:.0f}s", flush=True)
