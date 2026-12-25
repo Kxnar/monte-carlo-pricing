@@ -62,29 +62,36 @@ class TransformPrice:
 def _riccati(model, a, b, tau):
     """A and D after time tau. b is the terminal coefficient of the variance.
 
-    The solution contains log R(tau) with R(s) = (1 - g e^{-ds}) / (1 - g), and
-    the right branch is the one continuous in s from R(0) = 1. Two cases are safe:
-    if |g| < 1, both factors stay in the right half-plane, so the difference of
-    principal logs is continuous; if |g d tau| <= |1 - g| / 2, then |R - 1| <= 1/2
-    throughout, because |1 - e^{-w}| <= |w| for Re w >= 0. Otherwise the interval
-    is halved, which the flow property of the equation allows.
+    With d = sqrt(beta^2 - xi^2 (a^2 - a)), c = beta - xi^2 b - d and E = (1 - e^(-d tau)) / d,
+
+        R = 1 + c E / 2,    D = (beta - d - c e^(-d tau) / R) / xi^2,
+        integral of D = ((beta - d) tau - 2 log R) / xi^2.
+
+    Nothing divides by d, so equal roots (d = 0, E = tau) need no special formula.
+
+    The right branch of log R is the one continuous in tau from R = 1. Two cases are safe.
+    If |c| tau <= 1, then |R - 1| <= 1/2 throughout, because |E| <= tau for Re d >= 0.
+    If g = c / (c + 2d) lies in the unit disc, R = (1 - g e^(-d tau)) / (1 - g) and both
+    factors stay in the right half-plane, so the difference of principal logs is
+    continuous. Otherwise the interval is halved, which the flow of the equation allows.
     """
     beta = model.kappa-model.rho*model.xi*a
     d = np.sqrt(beta*beta-model.xi**2*(a*a-a))       # principal root, Re d >= 0
-    low, high = (beta-d)/model.xi**2, (beta+d)/model.xi**2
-    g = (b-low)/(b-high)
-    inside = np.abs(g) < 1
-    if not np.all(inside | (2*np.abs(g*d)*tau <= np.abs(1-g))):
+    c = beta-model.xi**2*b-d
+    short, inside = np.abs(c)*tau <= 1, np.abs(c) < np.abs(c+2*d)
+    if not np.all(short | inside):
         first, middle = _riccati(model, a, b, 0.5*tau)
         second, D = _riccati(model, a, middle, 0.5*tau)
         return first+second, D
-    decay = np.exp(-d*tau)
-    D = (low-high*g*decay)/(1-g*decay)
-    safe = np.where(inside, g, 0)
-    log_ratio = np.where(inside, np.log1p(-safe*decay)-np.log1p(-safe),
-                         np.log1p(np.where(inside, 0, g*(1-decay)/(1-g))))
-    integral = low*tau-2/model.xi**2*log_ratio
+    decay, distinct = np.exp(-d*tau), d != 0
+    E = np.where(distinct, -np.expm1(-d*tau)/np.where(distinct, d, 1), tau)
+    small = np.where(short, 0.5*c*E, 0)
+    g = np.where(short, 0, c/np.where(short, 1, c+2*d))
+    log_ratio = np.where(short, np.log1p(small), np.log1p(-g*decay)-np.log1p(-g))
+    D = (beta-d-c*decay/(1+0.5*c*E))/model.xi**2
+    integral = ((beta-d)*tau-2*log_ratio)/model.xi**2
     return (model.rate-model.dividend)*a*tau+model.kappa*model.theta*integral, D
+
 
 def log_geometric_transform(model, fixing_times, z):
     """E[(G / S_0)^z] for the geometric average G over the fixing times."""

@@ -101,6 +101,22 @@ class HestonTransformTests(unittest.TestCase):
             np.testing.assert_allclose(D, E, rtol=1e-5, atol=1e-7)
             np.testing.assert_allclose(A, B, rtol=1e-5, atol=1e-7)
 
+    def test_equal_roots(self):
+        """d = 0 at this real z, where the textbook form of the solution is 0 / 0."""
+        model, z = Heston(rate=0., kappa=1., xi=.5, rho=0.), (1+math.sqrt(17))/2
+        at, below, above = log_geometric_transform(model, (1.,), [z, z-1e-5, z+1e-5]).real
+        self.assertAlmostEqual(at, (below+above)/2, delta=1e-10)
+
+    def test_variance_starting_at_zero(self):
+        """The transform decays very slowly here. QuantLib needs v0 > 0."""
+        try:
+            import QuantLib  # noqa: F401
+        except ImportError:
+            self.skipTest("QuantLib is not installed")
+        hard = dict(rate=0., kappa=.5, theta=.02, xi=1.5, rho=-.9)
+        self.assertAlmostEqual(heston_geometric_put(Heston(v0=0., **hard), contract(100., [30])).price,
+                               quantlib_put(Heston(v0=1e-12, **hard), 100., [30]), delta=1e-9)
+
     def test_transform_is_a_moment(self):
         """|E[G^(1/2 + iu)]| <= E[G^(1/2)] fails quickly if a branch is wrong."""
         rng = np.random.default_rng(1)

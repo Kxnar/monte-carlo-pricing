@@ -96,6 +96,14 @@ class ConvolutionReferenceTests(unittest.TestCase):
                 # The arithmetic average is at least the geometric one.
                 self.assertLessEqual(result.price, geometric_put(model, contract)+1e-12)
 
+    def test_wide_intervals(self):
+        """With a standard deviation of 7 per interval the logarithm's branch points limit the step."""
+        model, contract = GBM(volatility=1., rate=0.), AsianPut(100., (50., 100.), 100.)
+        reference = asian_put_reference(model, contract, points_per_sd=30.)
+        result = asian_put_reference(model, contract)
+        for name in ("price", "delta", "gamma", "vega"):
+            self.assertAlmostEqual(getattr(result, name), getattr(reference, name), delta=1e-11, msg=name)
+
     def test_rejects_coarse_settings(self):
         with self.assertRaises(ValueError):
             asian_put_reference(GBM(), AsianPut(100., (.5, 1.), 1.), points_per_sd=.5)

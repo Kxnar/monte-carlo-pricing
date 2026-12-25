@@ -32,7 +32,7 @@ class AsianReference:
     delta: float
     gamma: float
     vega: float
-    refinement: float        # largest change in price, delta or vega on the finer grid
+    refinement: float        # largest change in the price or a Greek on the finer grid
     mass_error: float        # |integral of the density - 1|
     forward_error: float     # relative error in E[average], known exactly
     grid_points: int
@@ -73,7 +73,8 @@ def _solve(model, contract, points_per_sd, width):
     sigma, m = model.volatility, len(dt)
     carry = model.rate-model.dividend
     drifts, sds = (carry-0.5*sigma**2)*dt, sigma*np.sqrt(dt)
-    step = float(sds.min())/points_per_sd
+    # log(1 + e^u) has branch points at +-i pi, so the step must also be small against one.
+    step = min(float(sds.min()), 1.0)/points_per_sd
 
     if m == 1:
         nodes, density, density_vega = np.zeros(1), np.ones(1), np.zeros(1)
@@ -129,5 +130,5 @@ def asian_put_reference(model, contract, *, points_per_sd=3.0, width=9.0):
         raise ValueError("Use at least one point per standard deviation and a positive width.")
     coarse = _solve(model, contract, points_per_sd, width)
     fine = _solve(model, contract, 1.5*points_per_sd, width+1)
-    refinement = max(abs(fine[key]-coarse[key]) for key in ("price", "delta", "vega"))
+    refinement = max(abs(fine[key]-coarse[key]) for key in ("price", "delta", "gamma", "vega"))
     return AsianReference(refinement=refinement, **fine)
