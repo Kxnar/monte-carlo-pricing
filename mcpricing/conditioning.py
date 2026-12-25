@@ -19,11 +19,33 @@ fixings of one path. Then A - G is close to G V / 2, which is of order sigma^2 T
 The geometric control leaves that much noise on every path that ends in the
 money. The remainder is confined to a band of that width in G, which a path hits
 with probability of order sigma sqrt(T).
+
+Smoothing. Only a few paths in a thousand land in that band. When the log-returns
+are normal given some conditioning variables (none under GBM, the variance path
+under Heston), G can be integrated out: write the normals as a multiple x of the
+direction that moves log G plus an orthogonal part. For a fixed orthogonal part A
+is an increasing function of x, so the band is one interval in x and the
+conditional mean of the remainder is a smooth one-dimensional integral. Every path
+then contributes. Dingec, Sak and Hormann (2015) combine a control variate with
+conditional Monte Carlo in this way for several models, Heston among them.
 """
+from dataclasses import dataclass
 import math
 import numpy as np
 
+from .asian import _Moments, _validate_count
 from .heston import _riccati
+from .heston_paths import return_moments
+
+NODES, WEIGHTS = np.polynomial.legendre.leggauss(6)
+
+
+@dataclass(frozen=True)
+class SplitEstimate:
+    price: float
+    standard_error: float     # sampling error only, not the time-stepping bias
+    known_part: float         # exact, and a lower bound on the price
+    n_paths: int
 
 
 def remainder(strike, arithmetic, geometric):
@@ -141,3 +163,86 @@ def heston_known_part(model, contract, *, h=0.1, tail=1e-15, block=256):
     else:
         integral = -integral
     return math.exp(-model.rate*contract.maturity)*integral
+
+
+def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-12):
+    """E[(A - K)^+ 1{G < K}] given everything but the direction of log G, undiscounted.
+
+    ``means`` and ``sds`` (fixings, paths) are the conditional moments of the
+    log-returns, ``normals`` independent standard normals of the same shape. With
+    w_i = (m - i + 1) / m the weight of return i in log G and s its conditional
+    standard deviation, the direction is u_i = w_i sd_i / s and
+
+        log S_j = alpha_j + beta_j x,   log G = M + s x,   x standard normal,
+
+    where alpha holds the normals with their component along u removed. A >= G, so
+    A reaches K at some x_A <= x_G, where G does. Newton's method on the convex
+    function log A(x) starts at x_G and falls towards x_A without passing it. The
+    integral over [x_A, x_G] uses six Gauss-Legendre nodes: the interval is short
+    and the integrand analytic.
+    """
+    m = len(means)
+    weights = (np.arange(m, 0, -1)/m)[:, None]
+    s = np.sqrt(np.sum((weights*sds)**2, axis=0))
+    centre = np.sum(weights*means, axis=0)+math.log(spot/strike)       # M - log K
+    # A path whose variance stays at zero has no direction left: G is known.
+    # Beyond 38 standard deviations the normal density is below 1e-313.
+    values = np.zeros(means.shape[1])
+    flat = np.abs(centre) > 38*s
+    if np.any(flat):
+        logs = np.cumsum(means[:, flat]+sds[:, flat]*normals[:, flat], axis=0)
+        values[flat] = remainder(strike, spot*np.exp(logs).mean(axis=0), spot*np.exp(logs.mean(axis=0)))
+    live = np.flatnonzero(~flat)
+    if not len(live):
+        return values
+    if len(live) < len(s):
+        means, sds, normals, s, centre = means[:, live], sds[:, live], normals[:, live], s[live], centre[live]
+    direction = weights*sds/s
+    alpha = np.cumsum(means+sds*(normals-direction*np.sum(direction*normals, axis=0)), axis=0)+math.log(spot/strike)
+    beta = np.cumsum(sds*direction, axis=0)
+    top = -centre/s
+    low = top.copy()
+    for _ in range(50):
+        stocks = np.exp(alpha+beta*low)                                 # S_j / K
+        average = stocks.mean(axis=0)
+        low -= np.log(average)*average/(beta*stocks).mean(axis=0)
+        if np.max(average) < 1+tolerance:
+            break
+    else:
+        raise ArithmeticError("Newton's method for the edge of the band did not converge.")
+    half = 0.5*(top-low)
+    total = 0.0
+    for node, weight in zip(NODES, WEIGHTS):
+        x = low+half*(1+node)
+        total = total+weight*(np.exp(alpha+beta*x).mean(axis=0)-1)*np.exp(-0.5*x*x)
+    values[live] = strike*half*total/math.sqrt(2*math.pi)
+    return values
+
+
+def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact", smooth=True, block_size=4096):
+    """Arithmetic Asian put under Heston: the known part plus a simulated remainder.
+
+    Estimates the put for the scheme's own law of the remainder with ``steps``
+    variance steps per fixing interval; the known part is exact for the
+    continuous-time model. The time-stepping bias is therefore that of the
+    remainder alone, not of the price. One observation is one path. Nothing is
+    tuned, so there is no pilot run.
+    """
+    _validate_count(n_paths, "Path count")
+    _validate_count(block_size, "Block size", 1)
+    rng, moments = np.random.default_rng(seed), _Moments(1)
+    for start in range(0, n_paths, block_size):
+        n = min(block_size, n_paths-start)
+        parts = [(mean[0], sd[0], rng.standard_normal(n))
+                 for mean, sd in return_moments(model, contract.fixing_times, (steps,), n, rng, scheme)]
+        means, sds, normals = (np.array(x) for x in zip(*parts))
+        if smooth:
+            values = smoothed_remainder(model.spot, contract.strike, means, sds, normals)
+        else:
+            logs = np.cumsum(means+sds*normals, axis=0)
+            values = remainder(contract.strike, model.spot*np.exp(logs).mean(axis=0), model.spot*np.exp(logs.mean(axis=0)))
+        moments.update(values[:, None])
+    discount = math.exp(-model.rate*contract.maturity)
+    known = heston_known_part(model, contract)
+    return SplitEstimate(known+discount*float(moments.mean[0]),
+                         discount*math.sqrt(float(moments.covariance[0, 0])/n_paths), known, n_paths)

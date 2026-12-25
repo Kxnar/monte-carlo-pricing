@@ -115,13 +115,13 @@ def _trapezoid(model, path, h):
     return J-0.5*area, area
 
 
-def simulate_averages(model, fixing_times, step_counts, n_paths, rng, scheme):
-    """Averages on several grids driven by the same randomness.
+def return_moments(model, fixing_times, step_counts, n_paths, rng, scheme):
+    """Yield (mean, sd) of each log-return between fixings, given the variance path.
 
-    ``step_counts``: steps per fixing interval, finest first, each dividing the
-    one before. Returns (A, G), both of shape (len(step_counts), n_paths). One row
-    has exactly the law of a simulation on that grid alone. Only one fixing
-    interval of the variance is held in memory.
+    Both have shape (len(step_counts), n_paths). Given the whole variance path the
+    returns are independent normals with these moments. ``step_counts``: steps per
+    fixing interval, finest first, each dividing the one before; all grids are
+    driven by the same variance noise. Only one interval is held in memory.
     """
     if scheme not in SCHEMES:
         raise ValueError(f"Scheme must be one of {SCHEMES}.")
@@ -129,9 +129,8 @@ def simulate_averages(model, fixing_times, step_counts, n_paths, rng, scheme):
     if not counts or min(counts) < 1 or any(a <= b or a % b for a, b in zip(counts, counts[1:])):
         raise ValueError("Step counts must be positive, decreasing and nested.")
     times = validate_times(fixing_times)
-    finest, levels, m = counts[0], len(counts), len(times)
+    finest, levels = counts[0], len(counts)
     v = np.full((levels, n_paths), model.v0)
-    x, total, log_total = (np.zeros((levels, n_paths)) for _ in range(3))
     advance = {"euler": _euler, "qe": _qe}.get(scheme)
     for gap in np.diff(times, prepend=0.0):
         if scheme == "exact":
@@ -139,7 +138,7 @@ def simulate_averages(model, fixing_times, step_counts, n_paths, rng, scheme):
             v[0] = path[-1]
         else:
             normals = rng.standard_normal((finest, n_paths))
-        z = rng.standard_normal(n_paths)
+        mean, sd = np.empty((levels, n_paths)), np.empty((levels, n_paths))
         for i, n in enumerate(counts):
             stride = finest//n
             if scheme == "exact":
@@ -148,9 +147,24 @@ def simulate_averages(model, fixing_times, step_counts, n_paths, rng, scheme):
                 grouped = normals if stride == 1 else \
                     normals.reshape(n, stride, n_paths).sum(axis=1)/math.sqrt(stride)
                 v[i], drift, area = advance(model, v[i], gap/n, grouped)
-            x[i] += (model.rate-model.dividend)*gap+drift+np.sqrt((1-model.rho**2)*area)*z
+            mean[i] = (model.rate-model.dividend)*gap+drift
+            sd[i] = np.sqrt((1-model.rho**2)*area)
+        yield mean, sd
+
+
+def simulate_averages(model, fixing_times, step_counts, n_paths, rng, scheme):
+    """Averages (A, G) on several grids driven by the same randomness.
+
+    Arguments as in ``return_moments``; both results have shape (len(step_counts),
+    n_paths). One row has exactly the law of a simulation on that grid alone.
+    """
+    x, total, log_total = (np.zeros((len(step_counts), n_paths)) for _ in range(3))
+    m = 0
+    for mean, sd in return_moments(model, fixing_times, step_counts, n_paths, rng, scheme):
+        x += mean+sd*rng.standard_normal(n_paths)
         total += np.exp(x)
         log_total += x
+        m += 1
     return model.spot*total/m, model.spot*np.exp(log_total/m)
 
 

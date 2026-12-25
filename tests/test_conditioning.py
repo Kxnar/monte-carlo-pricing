@@ -2,10 +2,12 @@ import math
 import unittest
 import numpy as np
 
-from mcpricing.conditioning import _check_moments, _joint_transforms, gbm_known_part, heston_known_part, remainder
+from mcpricing.conditioning import (_check_moments, _joint_transforms, gbm_known_part, heston_known_part,
+                                    price_heston_asian, remainder, smoothed_remainder)
 from mcpricing.convolution import asian_put_reference
 from mcpricing.gbm import GBM, AsianPut
 from mcpricing.heston import Heston, _riccati, heston_geometric_put, log_geometric_transform
+from mcpricing.heston_paths import return_moments
 from mcpricing.workbench import _decode_asian, asian_cases
 
 MONTHLY = tuple(i/12 for i in range(1, 13))
@@ -95,5 +97,79 @@ class KnownPartTests(unittest.TestCase):
                 heston_known_part(model, AsianPut(100., (factor*t,), factor*t))
 
 
-if __name__ == "__main__":
-    unittest.main()
+def conditional_law(model, times, n, rng, scheme="exact", steps=1):
+    return [np.array(x)[:, 0] for x in zip(*return_moments(model, times, (steps,), n, rng, scheme))]
+
+
+class SmoothedRemainderTests(unittest.TestCase):
+    def test_against_brute_force_integration(self):
+        # Move each path along the direction of log G and integrate the raw remainder.
+        # It jumps to zero where G = K, so the grid ends exactly there. The kink at A = K
+        # costs the trapezoidal rule up to slope * step^2 / 8, about 1e-7.
+        rng = np.random.default_rng(4)
+        for model, strike in ((FANG, 100.), (ANDERSEN, 90.), (POSITIVE, 110.)):
+            means, sds = conditional_law(model, MONTHLY, 40, rng)
+            normals = rng.standard_normal(means.shape)
+            u = np.arange(12, 0, -1)[:, None]*sds
+            u /= np.sqrt(np.sum(u*u, axis=0))
+            across = normals-u*np.sum(u*normals, axis=0)
+            brute = []
+            for i in range(40):
+                logs = lambda x: np.cumsum(means[:, i]+sds[:, i]*(across[:, i]+np.multiply.outer(x, u[:, i])), axis=1)
+                start, end = logs(np.array([0., 1.])).mean(axis=1)            # log(G / S_0) is linear in x
+                edge = (math.log(strike/100)-start)/(end-start)
+                x = np.linspace(edge-3, edge, 20001)
+                a, g = 100*np.exp(logs(x)).mean(axis=1), 100*np.exp(logs(x).mean(axis=1))
+                self.assertEqual(remainder(strike, a, g)[0], 0)                # the band lies inside the grid
+                y = np.maximum(a-strike, 0)*np.exp(-.5*x*x)
+                brute.append((y.sum()-.5*y[-1])*(x[1]-x[0])/math.sqrt(2*math.pi))
+            with self.subTest(model=model):
+                self.assertGreater(max(brute), 1e-4)
+                np.testing.assert_allclose(smoothed_remainder(100., strike, means, sds, normals), brute,
+                                           rtol=1e-5, atol=2e-7)
+
+    def test_does_not_depend_on_the_integrated_direction(self):
+        rng = np.random.default_rng(5)
+        means, sds = conditional_law(FANG, MONTHLY, 500, rng)
+        normals = rng.standard_normal(means.shape)
+        moved = normals+3*np.arange(12, 0, -1)[:, None]*sds
+        first, second = (smoothed_remainder(100., 100., means, sds, z) for z in (normals, moved))
+        np.testing.assert_allclose(first, second, rtol=1e-6, atol=1e-12)
+
+    def test_gbm_against_the_reference(self):
+        # Under GBM nothing is conditioned on: the moments are the same on every path.
+        model, contract, rng = GBM(volatility=.4), AsianPut(95., MONTHLY, 1.), np.random.default_rng(6)
+        ones = np.ones((12, 20000))
+        values = smoothed_remainder(100., 95., (.03-.08)/12*ones, .4/math.sqrt(12)*ones, rng.standard_normal(ones.shape))
+        values *= math.exp(-.03)
+        error = values.std(ddof=1)/math.sqrt(values.size)
+        gap = gbm_known_part(model, contract)+values.mean()-asian_put_reference(model, contract).price
+        self.assertLess(error, 2e-4)
+        self.assertLess(abs(gap)/error, 4)
+
+    def test_paths_without_variance(self):
+        zeros, z = np.zeros((3, 2)), np.ones((3, 2))
+        means = np.array([[-.2, .2], [.3, .1], [.1, 0.]])
+        logs = np.cumsum(means, axis=0)
+        expected = remainder(103., 100*np.exp(logs).mean(axis=0), 100*np.exp(logs.mean(axis=0)))
+        np.testing.assert_allclose(smoothed_remainder(100., 103., means, zeros, z), expected)
+
+    def test_heston_estimates_against_the_recorded_prices(self):
+        for model, prices in RECORDED.items():
+            contract = AsianPut(100., MONTHLY, 1.)
+            for smooth, largest in ((True, 5e-5), (False, 3e-4)):
+                result = price_heston_asian(model, contract, n_paths=20000, seed=8, smooth=smooth)
+                with self.subTest(model=model, smooth=smooth):
+                    self.assertLess(result.standard_error, largest)
+                    self.assertLess(abs(result.price-prices[1])/result.standard_error, 4)
+
+    def test_other_schemes_and_validation(self):
+        contract = AsianPut(100., MONTHLY, 1.)
+        for scheme, steps in (("qe", 4), ("euler", 16)):
+            result = price_heston_asian(FANG, contract, n_paths=20000, seed=9, steps=steps, scheme=scheme)
+            self.assertLess(abs(result.price-RECORDED[FANG][1]), 4*result.standard_error+5e-5)
+        with self.assertRaises(ValueError):
+            price_heston_asian(FANG, contract, n_paths=1, seed=1)
+
+
+if __name__ == "__main__":    unittest.main()
