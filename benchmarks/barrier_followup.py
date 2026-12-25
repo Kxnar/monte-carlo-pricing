@@ -3,9 +3,12 @@
 replay   repeats recorded trials of the two one-step-survival estimators on their recorded seeds.
          v1 drew truncated normals with Acklam's inverse (relative error 1.15e-9), the current
          code uses AS 241 (1e-15); on equal uniforms the difference of two estimates is the effect.
-timings  interleaved seconds per call at 4,096 paths for the 32 contracts and all methods, and the
-         cost of the new inverse on four contracts against the code of commit ce06683, which
-         differs from the current module in the inverse only. Run it through the quiet-slot tool.
+timings  seconds per call at 4,096 paths for the 32 contracts and all methods, in random order
+         within each round, and the cost of the new inverse on four contracts against the code of
+         commit ce06683, which differs from the current module in the inverse only. Records wall
+         and CPU seconds: CPU time is what the call costs when other programs load the machine. It
+         ticks at 1/64 s, so a measurement repeats the call for about 0.08 s and CPU seconds are
+         averaged over all rounds. Run it through the quiet-slot tool.
 gains    variance per path (from the v1 trials, 40 repeats) times seconds (from timings).
 
     python benchmarks/barrier_followup.py replay --strike 100    (and 110, side by side)
@@ -16,10 +19,12 @@ import os
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import argparse
 import csv
+import ctypes
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
+import math
 import platform
 from pathlib import Path
 import subprocess
@@ -40,7 +45,7 @@ ESTIMATORS = dict(naive_pathwise="estimate_naive_pathwise", central_fd="estimate
                   one_step_survival="estimate_one_step_survival", oss_conditional="estimate_oss_conditional")
 SURVIVAL = ("one_step_survival", "oss_conditional")
 METRICS = ("price", "delta", "vega")
-PATHS, REPLAY_REPEATS, ROUNDS, TIMING_SEED = 4096, 8, 7, 20260601
+PATHS, REPLAY_REPEATS, ROUNDS, TIMING_SEED, SECONDS_PER_MEASUREMENT = 4096, 8, 7, 20260601, 0.08
 ACKLAM_COMMIT = "ce06683"
 ACKLAM_CASES = ((70, 110, 12), (95, 110, 12), (70, 110, 252), (95, 110, 252))
 
@@ -59,22 +64,34 @@ def read(path):
         return list(csv.DictReader(f))
 
 
-def write(name, rows):
-    V2.mkdir(parents=True, exist_ok=True)
-    with open(V2 / f"{name}.csv", "w", newline="", encoding="utf-8") as f:
+def git(*args):
+    return subprocess.check_output(("git",) + args, cwd=ROOT, text=True).strip()
+
+
+SOURCES = ("mcpricing/barrier.py", "mcpricing/qmc.py", "mcpricing/gbm.py", "benchmarks/barrier_followup.py")
+PROVENANCE = dict(  # taken at the start, when the sources are the ones just imported
+    commit=git("rev-parse", "HEAD"), modified_sources=git("status", "--porcelain", "--", *SOURCES).splitlines(),
+    source_sha256={p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in SOURCES})
+
+
+def write(folder, name, rows, **extra):
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / f"{name}.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    git = lambda *a: subprocess.check_output(("git",) + a, cwd=ROOT, text=True).strip()
-    sources = ("mcpricing/barrier.py", "mcpricing/qmc.py", "mcpricing/gbm.py", "benchmarks/barrier_followup.py")
-    (V2 / f"{name}.json").write_text(json.dumps(dict(
-        created_utc=datetime.now(timezone.utc).isoformat(), command=sys.argv, commit=git("rev-parse", "HEAD"),
-        modified_sources=git("status", "--porcelain", "--", *sources).splitlines(),
-        source_sha256={p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sources},
+    (folder / f"{name}.json").write_text(json.dumps(dict(
+        created_utc=datetime.now(timezone.utc).isoformat(), command=sys.argv, **PROVENANCE,
         python=platform.python_version(), numpy=np.__version__, platform=platform.platform(),
         processor=platform.processor(), threads=os.environ["OPENBLAS_NUM_THREADS"], paths=PATHS,
-        replay_repeats=REPLAY_REPEATS, timing_rounds=ROUNDS, timing_seed=TIMING_SEED,
-        acklam_commit=ACKLAM_COMMIT), indent=2) + "\n", encoding="utf-8")
+        **extra), indent=2) + "\n", encoding="utf-8")
+
+
+def cpu_ticks():
+    """Idle and total processor time of the whole machine since it started (Windows)."""
+    idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+    ctypes.windll.kernel32.GetSystemTimes(*(ctypes.byref(t) for t in (idle, kernel, user)))
+    return np.array([idle.value, kernel.value + user.value], dtype=float)  # kernel includes idle
 
 
 def replay(strike):
@@ -90,7 +107,7 @@ def replay(strike):
             rows.append(dict(case_id=t["case_id"], method=t["method"], repeat=t["repeat"], seed=t["seed"],
                              metric=metric, v1=old, v1_se=se, v2=getattr(new, metric), shift=shift,
                              shift_over_se=shift / se))
-    write(f"replay-K{strike}", rows)
+    write(V2, f"replay-K{strike}", rows, repeats=REPLAY_REPEATS)
     for metric in METRICS:
         part = [r for r in rows if r["metric"] == metric]
         print(f"K={strike} {metric}: {len(part)} trials, max |shift| {max(abs(r['shift']) for r in part):.2e}, "
@@ -106,14 +123,15 @@ def acklam_module():
     return module
 
 
-def timings():
+def timings(folder):
     bumps = {r["case_id"]: dict(bump_spot=float(r["bump_spot"]), bump_vol=float(r["bump_vol"]))
              for r in read(V1 / "fd_pilots.csv") if int(r["target_budget"]) == PATHS}
+    v1_seconds = {(r["case_id"], r["method"]): float(r["median_seconds"]) for r in read(V1 / "timings.csv")}
     old = acklam_module()
     jobs = [(case, method, "AS 241", barrier) for case in CASES for method in ESTIMATORS]
     jobs += [(case, method, "Acklam", old) for case in ACKLAM_CASES for method in SURVIVAL]
-    rng, rows = np.random.default_rng(TIMING_SEED), []
     contracts = {(case, module): contract(case, module) for case, _, _, module in jobs}
+    rng, rows, load = np.random.default_rng(TIMING_SEED), [], cpu_ticks()
     for round_ in range(-1, ROUNDS):  # round -1 warms up on the short contracts and is not recorded
         for i in rng.permutation(len(jobs)):
             case, method, inverse, module = jobs[i]
@@ -121,55 +139,76 @@ def timings():
                 continue
             extra = bumps[case_id(case)] if method == "central_fd" else {}
             call, c = getattr(module, ESTIMATORS[method]), contracts[case, module]
-            start = time.perf_counter()
-            call(MODEL, c, n_paths=PATHS, seed=TIMING_SEED + round_ + 1, **extra)
-            seconds = time.perf_counter() - start
+            calls = math.ceil(SECONDS_PER_MEASUREMENT / v1_seconds[case_id(case), method])
+            wall, cpu = time.perf_counter(), time.process_time()
+            for _ in range(calls):
+                call(MODEL, c, n_paths=PATHS, seed=TIMING_SEED + round_ + 1, **extra)
+            wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
             if round_ >= 0:
-                rows.append(dict(case_id=case_id(case), method=method, inverse=inverse, round=round_, seconds=seconds))
-    write("timings", rows)
-    print(f"{len(rows)} timings, {sum(r['seconds'] for r in rows):.0f} s")
+                rows.append(dict(case_id=case_id(case), method=method, inverse=inverse, round=round_,
+                                 calls=calls, wall_seconds=wall / calls, cpu_seconds=cpu / calls))
+    idle, total = cpu_ticks() - load
+    write(folder, "timings", rows, rounds=ROUNDS, seed=TIMING_SEED, acklam_commit=ACKLAM_COMMIT,
+          seconds_per_measurement=SECONDS_PER_MEASUREMENT, logical_processors=os.cpu_count(),
+          machine_load_percent_during_run_including_this_process=round(100.0 * (1.0 - idle / total), 1))
+    print(f"{len(rows)} timings, machine load {100.0 * (1.0 - idle / total):.0f}%")
 
 
 def gains():
-    seconds = {}
+    wall, cpu = {}, {}
     for r in read(V2 / "timings.csv"):
-        seconds.setdefault((r["case_id"], r["method"], r["inverse"]), []).append(float(r["seconds"]))
-    seconds = {key: np.array(value) for key, value in seconds.items()}
-    se2 = {}
+        key = r["case_id"], r["method"], r["inverse"]
+        wall.setdefault(key, []).append(float(r["wall_seconds"]))
+        cpu.setdefault(key, []).append(float(r["cpu_seconds"]))
+
+    def cost(top, bottom):
+        """Cost ratio: CPU seconds averaged over rounds, then quartiles of the paired wall ratios."""
+        ratios = np.array(wall[top]) / np.array(wall[bottom])
+        return (np.mean(cpu[top]) / np.mean(cpu[bottom]), *np.percentile(ratios, (25, 50, 75)))
+
+    path_variance = {}
     for t in read(V1 / "trials.csv"):
         for metric in METRICS:
-            se2.setdefault((t["case_id"], t["method"], metric), []).append(PATHS * float(t[metric + "_se"]) ** 2)
+            path_variance.setdefault((t["case_id"], t["method"], metric), []).append(
+                PATHS * float(t[metric + "_se"]) ** 2)
     rows = []
     for case in map(case_id, CASES):
         for metric in ("delta", "vega"):
             for method in SURVIVAL:
-                # Path variance: mean of 40 independent sample variances, with its standard error.
-                a, b = (np.array(se2[case, name, metric]) for name in ("likelihood_ratio", method))
+                # Mean of 40 independent sample variances, with its standard error.
+                a, b = (np.array(path_variance[case, name, metric]) for name in ("likelihood_ratio", method))
                 ratio = a.mean() / b.mean()
-                error = ratio * np.sqrt(sum(v.var(ddof=1) / len(v) / v.mean() ** 2 for v in (a, b)))
-                t_lr, t_new = (seconds[case, name, "AS 241"] for name in ("likelihood_ratio", method))
-                q1, cost, q3 = np.percentile(t_new / t_lr, (25, 50, 75))  # paired within a round
+                error = ratio * math.sqrt(sum(v.var(ddof=1) / len(v) / v.mean() ** 2 for v in (a, b)))
+                keys = [(case, name, "AS 241") for name in (method, "likelihood_ratio")]
+                cpu_ratio, q1, median, q3 = cost(*keys)
                 rows.append(dict(
-                    case_id=case, metric=metric, method=method, lr_path_variance=a.mean(), path_variance=b.mean(),
-                    variance_ratio=ratio, variance_ratio_se=error, lr_median_seconds=np.median(t_lr),
-                    median_seconds=np.median(t_new), cost_ratio=cost, cost_ratio_q1=q1, cost_ratio_q3=q3,
-                    gain_per_second=ratio / cost, gain_per_second_se=error / cost,
-                    gain_at_q3_cost=ratio / q3, gain_at_q1_cost=ratio / q1))
-    write("gains", rows)
+                    case_id=case, metric=metric, method=method, lr_path_variance=a.mean(),
+                    path_variance=b.mean(), variance_ratio=ratio, variance_ratio_se=error,
+                    cpu_seconds=np.mean(cpu[keys[0]]), lr_cpu_seconds=np.mean(cpu[keys[1]]),
+                    cpu_cost_ratio=cpu_ratio, wall_cost_ratio_q1=q1, wall_cost_ratio_median=median,
+                    wall_cost_ratio_q3=q3, gain_per_cpu_second=ratio / cpu_ratio,
+                    gain_per_cpu_second_se_from_variance=error / cpu_ratio, gain_per_wall_second=ratio / median))
+    write(V2, "gains", rows)
     for case in map(case_id, ACKLAM_CASES):
         for method in SURVIVAL:
-            q = np.percentile(seconds[case, method, "AS 241"] / seconds[case, method, "Acklam"], (25, 50, 75))
-            print(f"{case} {method}: seconds AS 241 / Acklam {q[1]:.3f} [{q[0]:.3f}, {q[2]:.3f}]")
+            ratio, q1, median, q3 = cost((case, method, "AS 241"), (case, method, "Acklam"))
+            print(f"{case} {method}: AS 241 / Acklam CPU {ratio:.3f}, wall {median:.3f} [{q1:.3f}, {q3:.3f}]")
     for metric in ("delta", "vega"):
         for method in SURVIVAL:
-            g = [r["gain_per_second"] for r in rows if r["metric"] == metric and r["method"] == method]
-            print(f"{metric} {method}: beats LR per second on {sum(x > 1 for x in g)}/32, median {np.median(g):.2f}, "
-                  f"range {min(g):.2f} to {max(g):.2f}")
+            g = [r["gain_per_cpu_second"] for r in rows if r["metric"] == metric and r["method"] == method]
+            print(f"{metric} {method}: beats LR per CPU second on {sum(x > 1 for x in g)}/32, "
+                  f"median {np.median(g):.2f}, range {min(g):.2f} to {max(g):.2f}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("stage", choices=("replay", "timings", "gains"))
     parser.add_argument("--strike", type=int, choices=(100, 110), default=100)
+    parser.add_argument("--output", type=Path, default=V2, help="folder for the timings")
     args = parser.parse_args()
-    replay(args.strike) if args.stage == "replay" else globals()[args.stage]()
+    if args.stage == "replay":
+        replay(args.strike)
+    elif args.stage == "timings":
+        timings(args.output)
+    else:
+        gains()
