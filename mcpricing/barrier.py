@@ -56,25 +56,25 @@ def _normal_pdf(z):
 
 def _normal_cdf(z):
     z = np.asarray(z, dtype=float)
-    return (0.5 * _erfc(-z / _SQRT2)).astype(float)
+    return np.asarray(0.5 * _erfc(-z / _SQRT2), dtype=float)
 
 
 def _normal_prob_interval(lower, upper):
     """Accurate P(lower < Z < upper) for Z ~ N(0, 1) with lower <= upper."""
     lower = np.asarray(lower, dtype=float)
     upper = np.asarray(upper, dtype=float)
-    pos = (lower + upper) >= 0.0
-    out = np.empty(np.broadcast(lower, upper).shape, dtype=float)
     lo_b, hi_b = np.broadcast_arrays(lower, upper)
+    pos = (lo_b + hi_b) >= 0.0
+    out = np.empty(lo_b.shape, dtype=float)
     if np.any(pos):
         out[pos] = 0.5 * (
-            _erfc(lo_b[pos] / _SQRT2).astype(float)
-            - _erfc(hi_b[pos] / _SQRT2).astype(float)
+            np.asarray(_erfc(lo_b[pos] / _SQRT2), dtype=float)
+            - np.asarray(_erfc(hi_b[pos] / _SQRT2), dtype=float)
         )
     if np.any(~pos):
         out[~pos] = 0.5 * (
-            _erfc(-hi_b[~pos] / _SQRT2).astype(float)
-            - _erfc(-lo_b[~pos] / _SQRT2).astype(float)
+            np.asarray(_erfc(-hi_b[~pos] / _SQRT2), dtype=float)
+            - np.asarray(_erfc(-lo_b[~pos] / _SQRT2), dtype=float)
         )
     return out
 
