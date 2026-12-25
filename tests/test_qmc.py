@@ -1,8 +1,11 @@
+from dataclasses import replace
 import math
 import unittest
 import warnings
 import numpy as np
 
+from mcpricing.asian import fit_control, geometric_put
+from mcpricing.convolution import asian_put_reference
 from mcpricing.gbm import AsianPut, GBM, path_summaries, summary_from_brownian
 from mcpricing.qmc import (
     CONSTRUCTIONS,
@@ -10,18 +13,24 @@ from mcpricing.qmc import (
     average_variance_shares,
     brownian_matrix,
     brownian_paths,
+    fit_rqmc_control,
+    fixed_control,
     norm_ppf,
+    price_asian_rqmc,
     sobol_direction_numbers,
     sobol_points,
     sobol_uint32,
+    student_t_critical,
 )
 
 try:
     from scipy.stats import norm as scipy_norm
     from scipy.stats import qmc as scipy_qmc
+    from scipy.stats import t as scipy_t
 except ImportError:  # pragma: no cover - optional reference dependency
     scipy_norm = None
     scipy_qmc = None
+    scipy_t = None
 
 
 class SobolPointTests(unittest.TestCase):
@@ -209,6 +218,79 @@ class PathConstructionTests(unittest.TestCase):
             brownian_matrix((0.5, 1.0), construction="cholesky")
         with self.assertRaises(ValueError):
             brownian_paths(np.full((4, 3), 0.5), (0.5, 1.0), construction="increments")
+
+
+class RQMCEstimatorTests(unittest.TestCase):
+    def setUp(self):
+        self.model = GBM(100.0, 0.03, 0.0, 0.2)
+        self.contract = AsianPut(100.0, tuple(round(365 * i / 12) / 365 for i in range(1, 13)), 1.0)
+        self.ref = asian_put_reference(self.model, self.contract).price
+
+    def test_student_t_critical_matches_scipy(self):
+        if scipy_t is None:
+            self.skipTest("SciPy is not installed.")
+        for df in (1, 2, 3, 7, 15, 31, 100, 3000):
+            for conf in (0.90, 0.95, 0.99):
+                got = student_t_critical(df, conf)
+                ref = float(scipy_t.ppf(0.5 * (1.0 + conf), df))
+                self.assertAlmostEqual(got, ref, delta=1e-11)
+
+    def test_price_accuracy_and_interval_formula(self):
+        mc_ctrl = fit_control(self.model, self.contract, pilot_paths=4096, seed=101)
+        unit_ctrl = fixed_control(self.model, self.contract, 1.0)
+        rqmc_ctrl = fit_rqmc_control(
+            self.model, self.contract, n_points=256, n_randomisations=32,
+            seed=102, construction="pca",
+        )
+        for construction in CONSTRUCTIONS:
+            for ctrl in (None, mc_ctrl, unit_ctrl, rqmc_ctrl):
+                est = price_asian_rqmc(
+                    self.model, self.contract, n_points=256, n_randomisations=16,
+                    seed=201, construction=construction, control=ctrl,
+                )
+                self.assertEqual(est.independent_samples, 16)
+                self.assertEqual(est.degrees_of_freedom, 15)
+                self.assertEqual(est.path_evaluations, 16 * 256)
+                self.assertEqual(est.fixing_evaluations, 16 * 256 * 12)
+                self.assertEqual(len(est.randomisation_estimates), 16)
+                arr = np.asarray(est.randomisation_estimates)
+                self.assertAlmostEqual(est.price, float(arr.mean()), places=14)
+                expected_se = float(arr.std(ddof=1) / math.sqrt(16))
+                self.assertAlmostEqual(est.standard_error, expected_se, places=14)
+                hw = student_t_critical(15, 0.95) * expected_se
+                self.assertAlmostEqual(est.interval[0], est.price - hw, places=14)
+                self.assertAlmostEqual(est.interval[1], est.price + hw, places=14)
+                self.assertLess(abs(est.price - self.ref), 5.0 * est.standard_error + 1e-12)
+
+    def test_block_size_invariance(self):
+        ctrl = fixed_control(self.model, self.contract, 1.0)
+        a = price_asian_rqmc(self.model, self.contract, 128, 8, 55, "bridge", control=ctrl, block_size=7)
+        b = price_asian_rqmc(self.model, self.contract, 128, 8, 55, "bridge", control=ctrl, block_size=32)
+        c = price_asian_rqmc(self.model, self.contract, 128, 8, 55, "bridge", control=ctrl, block_size=4096)
+        for other in (b, c):
+            self.assertAlmostEqual(a.price, other.price, places=13)
+            self.assertAlmostEqual(a.standard_error, other.standard_error, places=13)
+            np.testing.assert_allclose(a.randomisation_estimates, other.randomisation_estimates, rtol=1e-13, atol=1e-13)
+
+    def test_one_fixing_control_identity(self):
+        c1 = AsianPut(100.0, (1.0,), 1.0)
+        ctrl = fixed_control(self.model, c1, 1.0)
+        est = price_asian_rqmc(self.model, c1, 64, 8, 77, "pca", control=ctrl)
+        self.assertAlmostEqual(est.price, geometric_put(self.model, c1), places=13)
+        self.assertLess(est.standard_error, 1e-13)
+
+    def test_provenance_and_input_validation(self):
+        ctrl = fit_control(self.model, self.contract, pilot_paths=100, seed=42)
+        with self.assertRaises(ValueError):
+            price_asian_rqmc(self.model, self.contract, 32, 8, 42, "pca", control=ctrl)
+        with self.assertRaises(ValueError):
+            price_asian_rqmc(replace(self.model, rate=0.05), self.contract, 32, 8, 43, "pca", control=ctrl)
+        with self.assertRaises(ValueError):
+            price_asian_rqmc(self.model, self.contract, 32, 1, 43, "pca")
+        with self.assertRaises(ValueError):
+            price_asian_rqmc(self.model, self.contract, 32, 8, 43, "pca", confidence=1.0)
+        with self.assertRaises(ValueError):
+            price_asian_rqmc(self.model, self.contract, 32, 8, 43, "pca", control=1.0)
 
 
 if __name__ == "__main__":

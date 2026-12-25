@@ -5,12 +5,14 @@ dimensions and Laine-Karras (2011) / Burley (2020) hash-based nested uniform
 (Owen) scrambling.
 """
 from collections import deque
+from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
 import math
 import numpy as np
 
-from .gbm import validate_times
+from .asian import ControlFit, contract_signature, geometric_put, model_signature
+from .gbm import summary_from_brownian, validate_times
 
 MAX_SOBOL_DIM = 260
 SOBOL_BITS = 32
@@ -378,4 +380,308 @@ def average_variance_shares(model, contract, construction, max_coords=3):
         "first_order": tuple(first_order),
         "definition": "exact closed Sobol' index Var(E[A | Z_1..Z_k]) / Var(A) and first-order index Var(E[A | Z_k]) / Var(A)",
     }
+
+
+def _student_t_two_sided_cdf(df, theta):
+    """Exact P(|T_df| <= sqrt(df) * tan(theta)) via Abramowitz & Stegun 26.7.3-4."""
+    s = math.sin(theta)
+    c = math.cos(theta)
+    c2 = c * c
+    if df % 2 == 1:
+        if df == 1:
+            return (2.0 / math.pi) * theta
+        term = 1.0
+        total = 1.0
+        for k in range(2, df - 1, 2):
+            term *= (k / (k + 1.0)) * c2
+            total += term
+        return (2.0 / math.pi) * (theta + s * c * total)
+    term = 1.0
+    total = 1.0
+    for k in range(1, df - 1, 2):
+        term *= (k / (k + 1.0)) * c2
+        total += term
+    return s * total
+
+
+def student_t_critical(df, confidence=0.95):
+    """Exact two-sided Student-t critical value t_{(1 + confidence)/2, df} (NumPy/stdlib only)."""
+    df = _validate_nonneg_int(df, "Degrees of freedom", minimum=1)
+    if not math.isfinite(confidence) or not 0.0 < confidence < 1.0:
+        raise ValueError("Confidence level must lie strictly inside (0, 1).")
+    if df == 1:
+        return math.tan(0.5 * math.pi * confidence)
+    if df == 2:
+        return math.sqrt(2.0) * confidence / math.sqrt(1.0 - confidence * confidence)
+    if df > 2000:
+        # Four-term Cornish-Fisher expansion from the standard normal quantile (<1e-12 for df > 2000).
+        z = float(norm_ppf(np.array([0.5 * (1.0 + confidence)]))[0])
+        z2 = z * z
+        g1 = (z2 + 1.0) * z / 4.0
+        g2 = ((5.0 * z2 + 16.0) * z2 + 3.0) * z / 96.0
+        g3 = (((3.0 * z2 + 19.0) * z2 + 17.0) * z2 - 15.0) * z / 384.0
+        g4 = ((((79.0 * z2 + 776.0) * z2 + 1482.0) * z2 - 1920.0) * z2 - 945.0) * z / 92160.0
+        return z + g1 / df + g2 / (df ** 2) + g3 / (df ** 3) + g4 / (df ** 4)
+    lo, hi = 0.0, 0.5 * math.pi
+    theta = 0.5 * (lo + hi)
+    log_norm = (math.log(2.0) + math.lgamma(0.5 * (df + 1))
+                - 0.5 * math.log(math.pi) - math.lgamma(0.5 * df))
+    norm_const = math.exp(log_norm)
+    for _ in range(60):
+        val = _student_t_two_sided_cdf(df, theta) - confidence
+        if abs(val) < 1e-15:
+            break
+        if val < 0.0:
+            lo = theta
+        else:
+            hi = theta
+        deriv = norm_const * (math.cos(theta) ** (df - 1))
+        if deriv > 0.0:
+            cand = theta - val / deriv
+            theta = cand if lo < cand < hi else 0.5 * (lo + hi)
+        else:
+            theta = 0.5 * (lo + hi)
+    return math.sqrt(df) * math.tan(theta)
+
+
+@dataclass(frozen=True)
+class RQMCControlFit:
+    """Frozen geometric control coefficient for RQMC pricing, with provenance."""
+    coefficient: float
+    kind: str
+    n_points: int
+    n_randomisations: int
+    construction: str | None
+    seed: int | None
+    variance: float
+    covariance: float
+    model_signature: tuple
+    contract_signature: tuple
+    diagnostic: str = "ok"
+
+    @property
+    def provenance(self):
+        return {
+            "kind": self.kind,
+            "model": self.model_signature,
+            "contract": self.contract_signature,
+            "n_points": self.n_points,
+            "n_randomisations": self.n_randomisations,
+            "construction": self.construction,
+            "seed": self.seed,
+        }
+
+
+@dataclass(frozen=True)
+class RQMCEstimate:
+    """RQMC Asian put price estimate with Student-t confidence interval.
+
+    One independent observation is one complete randomisation (the mean over
+    its ``n_points`` scrambled Sobol' points). The points inside a single
+    randomisation are correlated low-discrepancy points and are not independent.
+    """
+    price: float
+    standard_error: float
+    interval: tuple
+    confidence: float
+    degrees_of_freedom: int
+    independent_samples: int
+    n_points: int
+    n_randomisations: int
+    path_evaluations: int
+    fixing_evaluations: int
+    construction: str
+    coefficient: float | None = None
+    randomisation_estimates: tuple = ()
+
+
+def fixed_control(model, contract, coefficient=1.0):
+    """Wrap a deterministic (unfitted) geometric control coefficient such as 1.0."""
+    if isinstance(coefficient, (bool, np.bool_)) or not isinstance(coefficient, (int, float, np.number)) or not math.isfinite(coefficient):
+        raise ValueError("Control coefficient must be a finite number.")
+    return RQMCControlFit(
+        coefficient=float(coefficient),
+        kind="fixed",
+        n_points=0,
+        n_randomisations=0,
+        construction=None,
+        seed=None,
+        variance=0.0,
+        covariance=0.0,
+        model_signature=model_signature(model),
+        contract_signature=contract_signature(contract),
+        diagnostic="fixed_deterministic",
+    )
+
+
+def _rqmc_randomisation_means(model, contract, n_points, n_randomisations, seed,
+                              construction, block_size, include_geometric):
+    """Evaluate per-randomisation arithmetic (and optionally geometric) payoff means."""
+    times = contract.fixing_times
+    m = len(times)
+    if m > MAX_SOBOL_DIM:
+        raise ValueError(f"Fixing count {m} exceeds maximum Sobol' dimension {MAX_SOBOL_DIM}.")
+    A_T = np.ascontiguousarray(brownian_matrix(times, construction=construction).T)
+    V_rev = sobol_direction_numbers(m, reversed_bits=True)
+    is_pow2_block = (block_size & (block_size - 1)) == 0
+    base_block = _gray_xor_from_matrix(V_rev, min(n_points, block_size), start=0) if is_pow2_block else None
+
+    if isinstance(seed, np.random.SeedSequence):
+        children = seed.spawn(n_randomisations)
+    else:
+        children = np.random.SeedSequence(seed).spawn(n_randomisations)
+
+    arith_means = np.empty(n_randomisations, dtype=np.float64)
+    geom_means = np.empty(n_randomisations, dtype=np.float64) if include_geometric else None
+
+    for r in range(n_randomisations):
+        rng = np.random.default_rng(children[r])
+        col_seeds = rng.integers(0, 1 << 32, size=(1, m), dtype=np.uint32)
+        arith_sum = 0.0
+        geom_sum = 0.0
+        for start in range(0, n_points, block_size):
+            b = min(block_size, n_points - start)
+            if is_pow2_block:
+                if start == 0:
+                    y_rev = base_block[:b]
+                else:
+                    y_rev = base_block[:b] ^ _gray_offset_row(V_rev, start)
+            else:
+                y_rev = _gray_xor_from_matrix(V_rev, b, start=start)
+            u = _laine_karras_scramble_reversed(y_rev, col_seeds, rng)
+            W = norm_ppf(u) @ A_T
+            summary = summary_from_brownian(model, times, W)
+            arith_sum += float(contract.payoff(model, summary.arithmetic).sum())
+            if include_geometric:
+                geom_sum += float(contract.payoff(model, summary.geometric).sum())
+        arith_means[r] = arith_sum / n_points
+        if include_geometric:
+            geom_means[r] = geom_sum / n_points
+    return arith_means, geom_means
+
+
+def fit_rqmc_control(model, contract, *, n_points, n_randomisations, seed,
+                     construction="pca", block_size=4096):
+    """Fit a geometric control coefficient across independent pilot RQMC randomisations.
+
+    Following Hickernell, Lemieux and Owen (2005), the variance-minimising control
+    coefficient for RQMC is Cov(Y_bar, G_bar) / Var(G_bar) across independent
+    randomisation averages, which generally differs from the path-level plain-MC
+    coefficient Cov(Y, G) / Var(G).
+    """
+    n_points = _validate_nonneg_int(n_points, "Point count", minimum=1)
+    n_randomisations = _validate_nonneg_int(n_randomisations, "Randomisation count", minimum=2)
+    block_size = _validate_nonneg_int(block_size, "Block size", minimum=1)
+    if construction not in CONSTRUCTIONS:
+        raise ValueError(f"Construction must be one of {CONSTRUCTIONS}, got {construction!r}.")
+    arith_means, geom_means = _rqmc_randomisation_means(
+        model, contract, n_points, n_randomisations, seed, construction,
+        block_size, include_geometric=True,
+    )
+    cov = np.cov(arith_means, geom_means, ddof=1)
+    covariance = float(cov[0, 1])
+    variance = float(cov[1, 1])
+    coefficient = covariance / variance if variance > 0.0 else 0.0
+    return RQMCControlFit(
+        coefficient=coefficient,
+        kind="rqmc_pilot",
+        n_points=n_points,
+        n_randomisations=n_randomisations,
+        construction=construction,
+        seed=seed,
+        variance=variance,
+        covariance=covariance,
+        model_signature=model_signature(model),
+        contract_signature=contract_signature(contract),
+        diagnostic="ok" if variance > 0.0 else "zero_control_variance",
+    )
+
+
+def price_asian_rqmc(model, contract, n_points, n_randomisations, seed, construction,
+                     control=None, *, confidence=0.95, block_size=4096):
+    """Price a discrete arithmetic Asian put by Owen-scrambled Sobol' RQMC.
+
+    Quantity estimated:
+        Risk-neutral discounted price E[exp(-r T) max(K - A, 0)] under GBM,
+        where A is the arithmetic average across ``contract.fixing_times``.
+
+    Unbiasedness:
+        Each randomisation applies an independent hash-based nested uniform
+        (Owen) scramble with sub-32-bit uniform jitter to the Sobol' point set,
+        so every point is marginally uniform on (0, 1)^m with independent
+        coordinates. Mapping through ``norm_ppf`` and a linear map A satisfying
+        A A^T = min(t_i, t_j) gives exact GBM path marginals. By linearity of
+        expectation, each randomisation average Y_r is unbiased. With a frozen
+        independent control coefficient beta and exact geometric put price
+        mu_G = geometric_put(model, contract), Y_r - beta (G_r - mu_G) is also
+        unbiased.
+
+    Independent observations and error bars:
+        One randomisation (the mean over its ``n_points`` points) is one
+        independent observation; the points inside a randomisation are not
+        independent. The standard error is std(Y_1..Y_R, ddof=1) / sqrt(R)
+        across the R = ``n_randomisations`` independent randomisations, and the
+        returned interval uses the two-sided Student-t critical value with
+        R - 1 degrees of freedom.
+
+    Counted costs:
+        ``path_evaluations = n_randomisations * n_points`` and
+        ``fixing_evaluations = path_evaluations * len(contract.fixing_times)``.
+        Wall-clock timing of this function includes Sobol' generation, Owen
+        scrambling, inverse-normal transformation, path construction, and payoff
+        evaluation; any pilot control fit is timed separately.
+    """
+    n_points = _validate_nonneg_int(n_points, "Point count", minimum=1)
+    n_randomisations = _validate_nonneg_int(n_randomisations, "Randomisation count", minimum=2)
+    block_size = _validate_nonneg_int(block_size, "Block size", minimum=1)
+    if construction not in CONSTRUCTIONS:
+        raise ValueError(f"Construction must be one of {CONSTRUCTIONS}, got {construction!r}.")
+    if not math.isfinite(confidence) or not 0.0 < confidence < 1.0:
+        raise ValueError("Confidence level must lie strictly inside (0, 1).")
+
+    coefficient = None
+    known = None
+    if control is not None:
+        if not isinstance(control, (ControlFit, RQMCControlFit)):
+            raise ValueError("Control must be None, ControlFit, or RQMCControlFit.")
+        if (control.model_signature != model_signature(model)
+                or control.contract_signature != contract_signature(contract)):
+            raise ValueError("Control provenance does not match the model and contract.")
+        if control.seed is not None and control.seed == seed:
+            raise ValueError("Pilot and evaluation seeds must be independent.")
+        if not math.isfinite(control.coefficient):
+            raise ValueError("Control coefficient must be finite.")
+        coefficient = float(control.coefficient)
+        known = geometric_put(model, contract)
+
+    arith_means, geom_means = _rqmc_randomisation_means(
+        model, contract, n_points, n_randomisations, seed, construction,
+        block_size, include_geometric=(control is not None),
+    )
+    if control is not None:
+        values = arith_means - coefficient * (geom_means - known)
+    else:
+        values = arith_means
+
+    price = float(values.mean())
+    df = n_randomisations - 1
+    se = float(values.std(ddof=1) / math.sqrt(n_randomisations))
+    half_width = student_t_critical(df, confidence) * se
+    total_paths = n_randomisations * n_points
+    return RQMCEstimate(
+        price=price,
+        standard_error=se,
+        interval=(price - half_width, price + half_width),
+        confidence=float(confidence),
+        degrees_of_freedom=df,
+        independent_samples=n_randomisations,
+        n_points=n_points,
+        n_randomisations=n_randomisations,
+        path_evaluations=total_paths,
+        fixing_evaluations=total_paths * len(contract.fixing_times),
+        construction=construction,
+        coefficient=coefficient,
+        randomisation_estimates=tuple(float(v) for v in values),
+    )
+
 
