@@ -20,7 +20,7 @@ Monte Carlo estimators (one independent observation = one path or CRN path tuple
   smooth pathwise differentiation (unbiased up to normal-inverse precision; see docs).
 - estimate_oss_conditional: OSS on steps 1..m-1 + closed-form final step (Rao-Blackwell).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import numpy as np
 
@@ -300,212 +300,212 @@ def _validate_count(n, name, minimum=2):
         raise ValueError(f"{name} must be an integer of at least {minimum}.")
 
 
-def _final_step_values(log_spot, strike, barrier, carry, sigma, dt):
-    """Undiscounted E[(K - S_T)^+ 1_{S_T > B} | log S_{t_{m-1}} = x] and derivatives."""
-    x = np.asarray(log_spot, dtype=float)
-    s = sigma * math.sqrt(dt)
-    mu = (carry - 0.5 * sigma * sigma) * dt
+def _steps(model, contract):
+    """Length of each monitoring step, and mean and standard deviation of log S over it."""
+    dt = np.diff(contract.monitoring_times, prepend=0.0)
+    sigma, carry = model.volatility, model.rate - model.dividend
+    return dt, (carry - 0.5 * sigma * sigma) * dt, sigma * np.sqrt(dt)
+
+
+def _discount(model, contract):
+    return math.exp(-model.rate * contract.maturity)
+
+
+# --- Deterministic values ----------------------------------------------------------------
+
+def _final_step_values(model, contract, x):
+    """h(x) = E[(K - S_T)^+ 1_{S_T > B} | log S at the last date before T is x], undiscounted.
+
+    Returns h, h_x, h_xx - h_x, h_sigma and the survival probability of the last step.
+    """
+    strike, barrier = contract.strike, contract.barrier
+    dt, mu, s = (float(a[-1]) for a in _steps(model, contract))
+    x = np.asarray(x, dtype=float)
     z_b = (math.log(barrier) - x - mu) / s
     z_k = (math.log(strike) - x - mu) / s
     p_k = _normal_prob_interval(z_b, z_k)
     p_s = _normal_prob_interval(z_b - s, z_k - s)
-    fwd = np.exp(x + carry * dt)
+    fwd = np.exp(x + (model.rate - model.dividend) * dt)
     phi_b, phi_k = _normal_pdf(z_b), _normal_pdf(z_k)
+    jump = strike - barrier  # size of the payoff jump at the barrier
     value = strike * p_k - fwd * p_s
-    d_x = -fwd * p_s + ((strike - barrier) / s) * phi_b
-    d2_x_minus_d_x = (strike / s) * (phi_k - phi_b) + ((strike - barrier) / (s * s)) * z_b * phi_b
-    d_sigma = strike * math.sqrt(dt) * (phi_k - phi_b) + ((strike - barrier) / sigma) * z_b * phi_b
+    # The phi(z_k) terms of h_x cancel; the barrier leaves jump * phi(z_b) / s.
+    d_x = -fwd * p_s + (jump / s) * phi_b
+    d2_x_minus_d_x = (strike / s) * (phi_k - phi_b) + (jump / (s * s)) * z_b * phi_b
+    d_sigma = strike * math.sqrt(dt) * (phi_k - phi_b) + (jump / model.volatility) * z_b * phi_b
     return value, d_x, d2_x_minus_d_x, d_sigma, _normal_cdf(-z_b)
 
 
-def _composite_gl_grid(lower, upper, panel_width, order):
-    """Composite Gauss-Legendre nodes and weights on [lower, upper]."""
-    edges = np.linspace(lower, upper, max(1, int(math.ceil((upper - lower) / panel_width))) + 1)
-    gl_nodes, gl_weights = _leggauss(order)
-    half = 0.5 * (edges[1:] - edges[:-1])
-    mid = 0.5 * (edges[1:] + edges[:-1])
-    return (mid[:, None] + half[:, None] * gl_nodes[None, :]).ravel(), (half[:, None] * gl_weights[None, :]).ravel()
+class _Quadrature:
+    """Gauss-Legendre panels for log S on [log B, upper], and the density of each step."""
+    def __init__(self, model, contract, points_per_sd, width, order):
+        self.x0, self.log_b = math.log(model.spot), math.log(contract.barrier)
+        self.dt, self.mu, self.s = _steps(model, contract)
+        if len(self.dt) == 1:
+            return  # one date: the final step from x0 is closed form and needs no grid
+        mean = np.cumsum(self.mu[:-1])
+        sd = model.volatility * math.sqrt(contract.monitoring_times[-2])
+        lower = max(self.log_b, self.x0 + min(0.0, float(mean.min())) - width * sd)
+        upper = max(self.x0 + max(0.0, float(mean.max())) + width * sd, lower + 2.0 * sd)
+        panel_width = (order / points_per_sd) * float(self.s.min())
+        edges = np.linspace(lower, upper, max(1, int(math.ceil((upper - lower) / panel_width))) + 1)
+        half, mid = 0.5 * (edges[1:] - edges[:-1]), 0.5 * (edges[1:] + edges[:-1])
+        nodes, weights = _leggauss(order)
+        self.nodes = (mid[:, None] + half[:, None] * nodes).ravel()
+        self.weights = (half[:, None] * weights).ravel()
+        # Steps 1, ..., m - 2 run from grid to grid; if they are equal one matrix serves them all.
+        self.equal_steps = len(self.dt) > 2 and np.allclose(self.dt[1:-1], self.dt[1], rtol=1e-12, atol=0.0)
+
+    def density(self, y, x, j):
+        """Density at y of log S after step j (counted from 0) started at x."""
+        return _normal_pdf((y - x - self.mu[j]) / self.s[j]) / self.s[j]
 
 
-def _quadrature_setup(model, contract, points_per_sd, width, order):
-    """Shared time-step arrays and composite Gauss-Legendre grid on [lower, upper]."""
-    times = np.asarray(contract.monitoring_times, dtype=float)
-    dt = np.diff(times, prepend=0.0)
-    sigma, carry = model.volatility, model.rate - model.dividend
-    drifts = (carry - 0.5 * sigma * sigma) * dt
-    sds = sigma * np.sqrt(dt)
-    x0, log_b = math.log(model.spot), math.log(contract.barrier)
-    cum_mean = np.cumsum(drifts[:-1])
-    prev_sd = sigma * math.sqrt(float(times[-2]))
-    lower = max(log_b, x0 + min(0.0, float(cum_mean.min())) - width * prev_sd)
-    upper = max(x0 + max(0.0, float(cum_mean.max())) + width * prev_sd, lower + 2.0 * prev_sd)
-    nodes, weights = _composite_gl_grid(lower, upper, (order / points_per_sd) * float(sds.min()), order)
-    uniform_mid = bool(np.allclose(dt[1:-1], dt[1], rtol=1e-12, atol=0.0)) if len(dt) > 2 else False
-    return times, dt, drifts, sds, x0, log_b, nodes, weights, uniform_mid
+def _solve_reference(model, contract, points_per_sd, width, order):
+    discount, spot, sigma = _discount(model, contract), model.spot, model.volatility
+    q = _Quadrature(model, contract, points_per_sd, width, order)
+    if len(q.dt) == 1:
+        h, h_x, h_xx, h_sig, survival = _final_step_values(model, contract, q.x0)
+        return dict(price=float(discount * h), delta=float(discount * h_x / spot),
+                    gamma=float(discount * h_xx / (spot * spot)), vega=float(discount * h_sig),
+                    survival_probability=float(survival), grid_points=0)
+
+    # Columns: surviving density p of log S, and its derivatives in x0, twice in x0, in sigma.
+    s, z = q.s[0], (q.nodes - q.x0 - q.mu[0]) / q.s[0]
+    p = q.density(q.nodes, q.x0, 0)
+    state = np.column_stack((p, (z / s) * p, ((z * z - 1.0) / (s * s)) * p,
+                             ((z * z - 1.0) / sigma - z * math.sqrt(q.dt[0])) * p))
+    for j in range(1, len(q.dt) - 1):
+        if j == 1 or not q.equal_steps:
+            z = (q.nodes[:, None] - q.nodes - q.mu[j]) / q.s[j]
+            kernel = (_normal_pdf(z) / q.s[j]) * q.weights
+            kernel_sig = kernel * ((z * z - 1.0) / sigma - z * math.sqrt(q.dt[j]))
+        p = state[:, 0]
+        state = kernel @ state
+        state[:, 3] += kernel_sig @ p
+
+    h, _, _, h_sig, survival = _final_step_values(model, contract, q.nodes)
+    p, p_x, p_xx, p_sig = state.T
+    integral = lambda f, g: float(np.dot(q.weights * f, g))
+    return dict(price=discount * integral(h, p), delta=discount * integral(h, p_x) / spot,
+                gamma=discount * integral(h, p_xx - p_x) / (spot * spot),
+                vega=discount * (integral(h_sig, p) + integral(h, p_sig)),
+                survival_probability=integral(survival, p), grid_points=len(q.nodes))
 
 
-def _transition_matrices(nodes, weights, mu_k, s_k, sigma, dt_k, *, need_vega=False, need_bwd=False):
-    """Transition kernel K(y, x) * w(x) and optional vega derivative or backward transpose."""
-    z = (nodes[:, None] - nodes[None, :] - mu_k) / s_k
-    raw = _normal_pdf(z) / s_k
-    fwd = raw * weights[None, :]
-    extra = None
-    if need_vega:
-        extra = fwd * ((z * z - 1.0) / sigma - z * math.sqrt(dt_k))
-    elif need_bwd:
-        extra = raw.T * weights[None, :]
-    return fwd, extra
+def _solve_boundary_terms(model, contract, points_per_sd, width, order):
+    """The terms sum_j exp(-r t_j) p_j(b) v_j(b) d log S_{t_j}/d theta that naive pathwise omits."""
+    q = _Quadrature(model, contract, points_per_sd, width, order)
+    m, times = len(q.dt), np.asarray(contract.monitoring_times)
+    step_discount = np.exp(-model.rate * q.dt)
+    p_b, v_b = np.empty(m), np.empty(m)
+
+    # Forward: surviving density at the barrier just after each date.
+    p_b[0] = q.density(q.log_b, q.x0, 0)
+    if m > 1:
+        p = q.density(q.nodes, q.x0, 0)
+    for j in range(1, m):
+        p_b[j] = np.dot(q.density(q.log_b, q.nodes, j) * q.weights, p)
+        if j < m - 1:
+            if j == 1 or not q.equal_steps:
+                kernel = q.density(q.nodes[:, None], q.nodes, j) * q.weights
+            p = kernel @ p
+
+    # Backward: value v_j(b) of the contract that has survived date j with S = B.
+    v_b[m - 1] = contract.strike - contract.barrier
+    if m > 1:
+        v = step_discount[-1] * _final_step_values(model, contract, q.nodes)[0]
+        v_b[m - 2] = step_discount[-1] * _final_step_values(model, contract, q.log_b)[0]
+    for j in range(m - 2, 0, -1):
+        v_b[j - 1] = step_discount[j] * np.dot(q.density(q.nodes, q.log_b, j) * q.weights, v)
+        if j == m - 2 or not q.equal_steps:
+            kernel = q.density(q.nodes[:, None], q.nodes, 1 if q.equal_steps else j).T * q.weights
+        v = step_discount[j] * (kernel @ v)
+
+    terms = np.exp(-model.rate * times) * p_b * v_b
+    # d log S_t / d sigma = W_t - sigma t, which is fixed once S_t = B.
+    carry, sigma = model.rate - model.dividend, model.volatility
+    d_sigma = (q.log_b - q.x0 - (carry + 0.5 * sigma * sigma) * times) / sigma
+    return float(np.sum(terms) / model.spot), float(np.sum(terms * d_sigma))
 
 
-def _validate_quadrature(points_per_sd, width, order):
+def _coarse_and_fine(solve, model, contract, points_per_sd, width, order):
+    """Solve on the requested grid, then with 1.5 times the points and one more standard deviation."""
     if not points_per_sd >= 1.0 or not width > 0.0:
         raise ValueError("Use points_per_sd >= 1 and a positive width.")
     if isinstance(order, (bool, np.bool_)) or not isinstance(order, (int, np.integer)) or order < 4:
         raise ValueError("Gauss-Legendre order must be an integer of at least 4.")
-
-
-def _solve_reference(model, contract, points_per_sd, width, order):
-    carry, sigma = model.rate - model.dividend, model.volatility
-    discount = math.exp(-model.rate * contract.maturity)
-    if len(contract.monitoring_times) == 1:
-        val, dx, d2x_dx, dsig, surv = _final_step_values(
-            math.log(model.spot), contract.strike, contract.barrier, carry, sigma, float(contract.monitoring_times[0])
-        )
-        return dict(price=float(discount * val), delta=float(discount * dx / model.spot),
-                    gamma=float(discount * d2x_dx / (model.spot * model.spot)),
-                    vega=float(discount * dsig), survival_probability=float(surv), grid_points=0)
-
-    _, dt, drifts, sds, x0, _, nodes, weights, uniform_mid = _quadrature_setup(
-        model, contract, points_per_sd, width, order
-    )
-    z1 = (nodes - x0 - drifts[0]) / sds[0]
-    p = _normal_pdf(z1) / sds[0]
-    state = np.column_stack((
-        p,
-        (z1 / sds[0]) * p,
-        ((z1 * z1 - 1.0) / (sds[0] * sds[0])) * p,
-        ((z1 * z1 - 1.0) / sigma - z1 * math.sqrt(float(dt[0]))) * p,
-    ))
-    cached = (
-        _transition_matrices(nodes, weights, float(drifts[1]), float(sds[1]), sigma, float(dt[1]), need_vega=True)
-        if uniform_mid else None
-    )
-    for j in range(1, len(dt) - 1):
-        kernel, kernel_sig = cached or _transition_matrices(
-            nodes, weights, float(drifts[j]), float(sds[j]), sigma, float(dt[j]), need_vega=True
-        )
-        p_prev = state[:, 0]
-        state = kernel @ state
-        state[:, 3] += kernel_sig @ p_prev
-
-    h, _, _, h_sig, surv_last = _final_step_values(
-        nodes, contract.strike, contract.barrier, carry, sigma, float(dt[-1])
-    )
-    wh = weights * h
-    return dict(
-        price=discount * float(np.dot(wh, state[:, 0])),
-        delta=discount * float(np.dot(wh, state[:, 1])) / model.spot,
-        gamma=discount * float(np.dot(wh, state[:, 2] - state[:, 1])) / (model.spot * model.spot),
-        vega=discount * (float(np.dot(weights * h_sig, state[:, 0])) + float(np.dot(wh, state[:, 3]))),
-        survival_probability=float(np.dot(weights * surv_last, state[:, 0])),
-        grid_points=len(nodes),
-    )
+    return (solve(model, contract, float(points_per_sd), float(width), int(order)),
+            solve(model, contract, 1.5 * float(points_per_sd), float(width) + 1.0, int(order)))
 
 
 def barrier_put_reference(model, contract, *, points_per_sd=4.0, width=10.0, order=16):
     """Deterministic price, delta, gamma and vega by composite Gauss-Legendre recursion."""
     _validate_model_contract(model, contract)
-    _validate_quadrature(points_per_sd, width, order)
-    coarse = _solve_reference(model, contract, float(points_per_sd), float(width), int(order))
-    fine = _solve_reference(model, contract, 1.5 * float(points_per_sd), float(width) + 1.0, int(order))
+    coarse, fine = _coarse_and_fine(_solve_reference, model, contract, points_per_sd, width, order)
     refinement = max(abs(fine[k] - coarse[k]) for k in ("price", "delta", "gamma", "vega"))
     return BarrierReference(refinement=refinement, **fine)
-
-
-def _solve_boundary_terms(model, contract, points_per_sd, width, order):
-    """Exact omitted boundary terms sum_j exp(-r t_j) p_j(b^+) v_j(b^+)."""
-    carry, sigma = model.rate - model.dividend, model.volatility
-    if len(contract.monitoring_times) == 1:
-        t1 = float(contract.monitoring_times[0])
-        x0, log_b = math.log(model.spot), math.log(contract.barrier)
-        s1, mu1 = sigma * math.sqrt(t1), (carry - 0.5 * sigma * sigma) * t1
-        p_b, v_b = np.array([float(_normal_pdf((log_b - x0 - mu1) / s1) / s1)]), np.array([contract.strike - contract.barrier])
-        times = np.array([t1])
-    else:
-        times, dt, drifts, sds, x0, log_b, nodes, weights, uniform_mid = _quadrature_setup(
-            model, contract, points_per_sd, width, order
-        )
-        m = len(dt)
-        p_b, v_b = np.empty(m, dtype=float), np.empty(m, dtype=float)
-        p_b[0] = float(_normal_pdf((log_b - x0 - drifts[0]) / sds[0]) / sds[0])
-        p = _normal_pdf((nodes - x0 - drifts[0]) / sds[0]) / sds[0]
-        fwd_k, bwd_k = (
-            _transition_matrices(nodes, weights, float(drifts[1]), float(sds[1]), sigma, float(dt[1]), need_bwd=True)
-            if uniform_mid else (None, None)
-        )
-        for j in range(1, m):
-            s_j, mu_j = float(sds[j]), float(drifts[j])
-            p_b[j] = float(np.dot((_normal_pdf((log_b - nodes - mu_j) / s_j) / s_j) * weights, p))
-            if j < m - 1:
-                p = (fwd_k if uniform_mid else _transition_matrices(nodes, weights, mu_j, s_j, sigma, float(dt[j]))[0]) @ p
-
-        v_b[m - 1] = contract.strike - contract.barrier
-        disc_last = math.exp(-model.rate * float(dt[-1]))
-        v = disc_last * _final_step_values(nodes, contract.strike, contract.barrier, carry, sigma, float(dt[-1]))[0]
-        v_b[m - 2] = disc_last * float(
-            _final_step_values(log_b, contract.strike, contract.barrier, carry, sigma, float(dt[-1]))[0]
-        )
-        for j in range(m - 3, -1, -1):
-            s_n, mu_n = float(sds[j + 1]), float(drifts[j + 1])
-            disc_n = math.exp(-model.rate * float(dt[j + 1]))
-            v_b[j] = disc_n * float(np.dot((_normal_pdf((nodes - log_b - mu_n) / s_n) / s_n) * weights, v))
-            k_b = bwd_k if uniform_mid else _transition_matrices(nodes, weights, mu_n, s_n, sigma, float(dt[j + 1]), need_bwd=True)[1]
-            v = disc_n * (k_b @ v)
-
-    c_sig = (log_b - x0 - (carry + 0.5 * sigma * sigma) * times) / sigma
-    terms = np.exp(-model.rate * times) * p_b * v_b
-    return float(np.sum(terms) / model.spot), float(np.sum(terms * c_sig))
 
 
 def naive_pathwise_bias_reference(model, contract, *, points_per_sd=4.0, width=10.0, order=16):
     """Exact omitted boundary terms (True Greek - E[Naive Pathwise]) for delta and vega."""
     ref = barrier_put_reference(model, contract, points_per_sd=points_per_sd, width=width, order=order)
-    c_d, c_v = _solve_boundary_terms(model, contract, float(points_per_sd), float(width), int(order))
-    f_d, f_v = _solve_boundary_terms(model, contract, 1.5 * float(points_per_sd), float(width) + 1.0, int(order))
+    coarse, (delta, vega) = _coarse_and_fine(
+        _solve_boundary_terms, model, contract, points_per_sd, width, order)
     return NaivePathwiseBiasReference(
-        true_delta=ref.delta, expected_naive_delta=ref.delta - f_d, missing_delta=f_d,
-        true_vega=ref.vega, expected_naive_vega=ref.vega - f_v, missing_vega=f_v,
-        refinement=max(ref.refinement, abs(f_d - c_d), abs(f_v - c_v)),
+        true_delta=ref.delta, expected_naive_delta=ref.delta - delta, missing_delta=delta,
+        true_vega=ref.vega, expected_naive_vega=ref.vega - vega, missing_vega=vega,
+        refinement=max(ref.refinement, abs(delta - coarse[0]), abs(vega - coarse[1])),
     )
 
 
 def continuous_down_and_out_put(model, contract, *, bgk_shift=False):
-    """Closed-form continuous down-and-out put (optionally with BGK discrete shift)."""
+    """Closed-form continuous down-and-out put by reflection.
+
+    bgk_shift lowers the barrier by exp(-beta sigma sqrt(T/m)), beta = -zeta(1/2)/sqrt(2 pi), so
+    that the value approximates monitoring at m dates (Broadie, Glasserman and Kou, 1997).
+    """
     _validate_model_contract(model, contract)
-    barrier = contract.barrier
+    barrier, sigma, maturity = contract.barrier, model.volatility, contract.maturity
     if bgk_shift:
-        barrier *= math.exp(-0.5825971579390107 * model.volatility * math.sqrt(
-            contract.maturity / len(contract.monitoring_times)
-        ))
-    carry, sigma = model.rate - model.dividend, model.volatility
-    lam = 2.0 * carry / (sigma * sigma) - 1.0
-    v_dir = _final_step_values(math.log(model.spot), contract.strike, barrier, carry, sigma, contract.maturity)[0]
-    v_ref = _final_step_values(
-        math.log(barrier * barrier / model.spot), contract.strike, barrier, carry, sigma, contract.maturity
-    )[0]
-    return float(math.exp(-model.rate * contract.maturity) * (v_dir - ((barrier / model.spot) ** lam) * v_ref))
+        dt = maturity / len(contract.monitoring_times)
+        barrier *= math.exp(-0.5825971579390107 * sigma * math.sqrt(dt))
+    one_step = DownAndOutPut(contract.strike, barrier, (maturity,), maturity)
+    direct = _final_step_values(model, one_step, math.log(model.spot))[0]
+    reflected = _final_step_values(model, one_step, math.log(barrier * barrier / model.spot))[0]
+    power = 2.0 * (model.rate - model.dividend) / (sigma * sigma) - 1.0
+    return float(_discount(model, contract) * (direct - ((barrier / model.spot) ** power) * reflected))
 
 
-def _simulate_gbm_log_min_and_terminal(dt, carry, sigma, z):
-    """Simulate log(S_T/S_0), min_i log(S_{t_i}/S_0), W_T and sum_i (z_i^2 - 1)."""
+# --- Monte Carlo estimators --------------------------------------------------------------
+
+def _estimate(method, contract, n_paths, mean, se, *, paths=1, trajectories=1, **bumps):
+    """Result for n_paths observations, each using `paths` payoffs on `trajectories` simulated paths."""
+    (price, delta, vega), (price_se, delta_se, vega_se) = (map(float, a) for a in (mean, se))
+    n = int(n_paths)
+    return BarrierGreekEstimate(method, price, price_se, delta, delta_se, vega, vega_se, n,
+                                paths * n, trajectories * n * len(contract.monitoring_times), **bumps)
+
+
+def _run(model, contract, n_paths, seed, block_size, sampler, method, **cost_and_bumps):
+    """Average sampler(n, rng) = (payoff, delta, vega) over blocks of at most block_size paths."""
+    _validate_model_contract(model, contract)
+    _validate_count(n_paths, "Paths")
+    _validate_count(block_size, "Block size", 1)
+    rng = np.random.default_rng(seed)
+    moments = _VectorMoments(3)
+    for start in range(0, n_paths, block_size):
+        moments.update(*sampler(min(block_size, n_paths - start), rng))
+    return _estimate(method, contract, n_paths, moments.mean, moments.standard_errors(), **cost_and_bumps)
+
+
+def _simulate(model, contract, z):
+    """log(S_T/S_0), min_i log(S_{t_i}/S_0), W_T and sum_i (z_i^2 - 1) from normals z (paths, dates)."""
+    dt, mu, s = _steps(model, contract)
     root_dt = np.sqrt(dt)
-    mu, s = (carry - 0.5 * sigma * sigma) * dt, sigma * root_dt
-    n, m = z.shape
-    log_rel = np.zeros(n, dtype=float)
-    min_log_rel = np.full(n, np.inf, dtype=float)
-    brownian = np.zeros(n, dtype=float)
-    sum_z2_minus_1 = np.zeros(n, dtype=float)
-    for i in range(m):
+    log_rel, brownian, sum_z2_minus_1 = np.zeros((3, len(z)))
+    min_log_rel = np.full(len(z), np.inf)
+    for i in range(len(dt)):
         zi = z[:, i]
         brownian += root_dt[i] * zi
         sum_z2_minus_1 += zi * zi - 1.0
@@ -514,90 +514,82 @@ def _simulate_gbm_log_min_and_terminal(dt, carry, sigma, z):
     return log_rel, min_log_rel, brownian, sum_z2_minus_1
 
 
-def _run(
-    model, contract, n_paths, seed, block_size, sampler, method,
-    *, path_multiplier=1, step_multiplier=1, bump_spot=None, bump_vol=None,
-):
-    """Shared bounded-memory Monte Carlo driver for barrier Greek estimators."""
-    _validate_model_contract(model, contract)
-    _validate_count(n_paths, "Paths")
-    _validate_count(block_size, "Block size", 1)
-    rng = np.random.default_rng(seed)
-    moments = _VectorMoments(3)
-    for start in range(0, n_paths, block_size):
-        moments.update(*sampler(min(block_size, n_paths - start), rng))
-    ses = moments.standard_errors()
-    m = len(contract.monitoring_times)
-    return BarrierGreekEstimate(
-        method=method,
-        price=float(moments.mean[0]), price_se=float(ses[0]),
-        delta=float(moments.mean[1]), delta_se=float(ses[1]),
-        vega=float(moments.mean[2]), vega_se=float(ses[2]),
-        independent_samples=int(n_paths),
-        path_evaluations=path_multiplier * int(n_paths),
-        step_evaluations=step_multiplier * int(n_paths) * m,
-        bump_spot=bump_spot, bump_vol=bump_vol,
-    )
+def _terminal_and_paid(model, contract, log_rel, min_log_rel):
+    """S_T, and whether the path survived every date and ends in the money."""
+    s_t = np.exp(math.log(model.spot) + log_rel)
+    return s_t, (min_log_rel > math.log(contract.barrier / model.spot)) & (s_t < contract.strike)
 
 
 def estimate_naive_pathwise(model, contract, *, n_paths, seed, block_size=4096):
     """Naive pathwise price, delta and vega (biased: omits barrier-crossing terms)."""
-    _validate_model_contract(model, contract)
-    dt = np.diff(contract.monitoring_times, prepend=0.0)
-    m, carry, sigma = len(dt), model.rate - model.dividend, model.volatility
-    discount = math.exp(-model.rate * contract.maturity)
-    log_s0, log_b_rel = math.log(model.spot), math.log(contract.barrier / model.spot)
+    def sampler(n, rng):
+        discount = _discount(model, contract)
+        z = rng.standard_normal((n, len(contract.monitoring_times)))
+        log_rel, min_log_rel, w_t, _ = _simulate(model, contract, z)
+        s_t, paid = _terminal_and_paid(model, contract, log_rel, min_log_rel)
+        return (np.where(paid, discount * (contract.strike - s_t), 0.0),
+                np.where(paid, -discount * (s_t / model.spot), 0.0),
+                np.where(paid, -discount * s_t * (w_t - model.volatility * contract.maturity), 0.0))
 
-    def _block(n, rng):
-        z = rng.standard_normal((n, m))
-        log_rel, min_log_rel, w_t, _ = _simulate_gbm_log_min_and_terminal(dt, carry, sigma, z)
-        s_t = np.exp(log_s0 + log_rel)
-        itm_alive = (min_log_rel > log_b_rel) & (s_t < contract.strike)
-        return (
-            np.where(itm_alive, discount * (contract.strike - s_t), 0.0),
-            np.where(itm_alive, -discount * (s_t / model.spot), 0.0),
-            np.where(itm_alive, -discount * s_t * (w_t - sigma * contract.maturity), 0.0),
-        )
-
-    return _run(model, contract, n_paths, seed, block_size, _block, "naive_pathwise")
+    return _run(model, contract, n_paths, seed, block_size, sampler, "naive_pathwise")
 
 
 def estimate_likelihood_ratio(model, contract, *, n_paths, seed, block_size=4096):
     """Unbiased likelihood-ratio (score function) estimator for price, delta and vega."""
-    _validate_model_contract(model, contract)
-    dt = np.diff(contract.monitoring_times, prepend=0.0)
-    m, carry, sigma = len(dt), model.rate - model.dividend, model.volatility
-    discount = math.exp(-model.rate * contract.maturity)
-    log_s0, log_b_rel = math.log(model.spot), math.log(contract.barrier / model.spot)
-    inv_s0_s1, inv_sigma = 1.0 / (model.spot * sigma * math.sqrt(float(dt[0]))), 1.0 / sigma
+    def sampler(n, rng):
+        sd_1 = float(_steps(model, contract)[2][0])
+        z = rng.standard_normal((n, len(contract.monitoring_times)))
+        log_rel, min_log_rel, w_t, sum_z2_minus_1 = _simulate(model, contract, z)
+        s_t, paid = _terminal_and_paid(model, contract, log_rel, min_log_rel)
+        payoff = np.where(paid, _discount(model, contract) * (contract.strike - s_t), 0.0)
+        return (payoff, payoff * (z[:, 0] * (1.0 / (model.spot * sd_1))),
+                payoff * (sum_z2_minus_1 * (1.0 / model.volatility) - w_t))
 
-    def _block(n, rng):
-        z = rng.standard_normal((n, m))
-        log_rel, min_log_rel, w_t, sum_z2_m1 = _simulate_gbm_log_min_and_terminal(dt, carry, sigma, z)
-        s_t = np.exp(log_s0 + log_rel)
-        payoff = np.where((min_log_rel > log_b_rel) & (s_t < contract.strike), discount * (contract.strike - s_t), 0.0)
-        return payoff, payoff * (z[:, 0] * inv_s0_s1), payoff * (sum_z2_m1 * inv_sigma - w_t)
-
-    return _run(model, contract, n_paths, seed, block_size, _block, "likelihood_ratio")
+    return _run(model, contract, n_paths, seed, block_size, sampler, "likelihood_ratio")
 
 
-def _fd_payoff_at_spot(spot, strike, barrier, discount, log_rel, min_log_rel):
-    s_t = spot * np.exp(log_rel)
-    return np.where((min_log_rel > math.log(barrier / spot)) & (s_t < strike), discount * (strike - s_t), 0.0)
+def _central_differences(model, contract, z, spot_bumps, vol_bumps):
+    """Payoffs, and lists of central differences in spot and volatility, all on the same normals z."""
+    def payoff(spot, log_rel, min_log_rel):
+        s_t = spot * np.exp(log_rel)
+        paid = (min_log_rel > math.log(contract.barrier / spot)) & (s_t < contract.strike)
+        return np.where(paid, _discount(model, contract) * (contract.strike - s_t), 0.0)
+
+    def at_vol(sigma):
+        return payoff(model.spot, *_simulate(replace(model, volatility=sigma), contract, z)[:2])
+
+    path = _simulate(model, contract, z)[:2]  # a spot bump only rescales this path
+    spot, vol = model.spot, model.volatility
+    return (payoff(spot, *path),
+            [(payoff(spot + h, *path) - payoff(spot - h, *path)) / (2.0 * h) for h in spot_bumps],
+            [(at_vol(vol + h) - at_vol(vol - h)) / (2.0 * h) for h in vol_bumps])
 
 
-def _fd_payoff_at_vol(model, contract, sigma, dt, z):
-    log_rel, min_log_rel, _, _ = _simulate_gbm_log_min_and_terminal(dt, model.rate - model.dividend, sigma, z)
-    return _fd_payoff_at_spot(
-        model.spot, contract.strike, contract.barrier, math.exp(-model.rate * contract.maturity), log_rel, min_log_rel
-    )
-
-
-def _fd_ladder(values, cap, *, append_cap=False):
-    cands = tuple(sorted(set(v for v in values if 0.0 < v <= cap)))
-    if len(cands) < 3:
+def _bump_ladder(values, cap, *, append_cap=False):
+    """The candidate bumps up to cap, or fixed fractions of cap when fewer than three fit."""
+    ladder = tuple(sorted({v for v in values if v <= cap}))
+    if len(ladder) < 3:
         return tuple(cap * f for f in (0.05, 0.125, 0.25, 0.5, 0.75, 1.0))
-    return cands + (cap,) if append_cap and cands[-1] < 0.75 * cap else cands
+    return ladder + (cap,) if append_cap and ladder[-1] < 0.75 * cap else ladder
+
+
+def _pick_bump(ladder, moments, target_paths):
+    """Bump with the smallest predicted MSE C_B^2 h^4 + Var(h) / n, and all predicted RMSEs.
+
+    The last column of moments is the paired difference between the two largest bumps. Under a
+    bias C_B h^2 it estimates C_B; its sampling variance is subtracted from C_B^2, down to a floor,
+    so that noise is not read as curvature. Tiny bumps may see no barrier crossing at all, so the
+    variance is held above half of the C_V / h fitted on the larger half of the ladder.
+    """
+    h = np.asarray(ladder, dtype=float)
+    variances = np.maximum(moments.m2 / (moments.n - 1), 0.0)
+    gap = h[-1] ** 2 - h[-2] ** 2
+    c_b, var_c_b = moments.mean[-1] / gap, variances[-1] / (moments.n * gap * gap)
+    c_b_squared = max(0.25 * var_c_b, c_b * c_b - var_c_b)
+    half = len(h) // 2
+    c_v = float(np.median(h[half:] * variances[half:-1]))
+    mse = c_b_squared * (h ** 4) + np.maximum(variances[:-1], 0.5 * c_v / h) / target_paths
+    return float(h[int(np.argmin(mse))]), tuple(float(math.sqrt(x)) for x in mse)
 
 
 def tune_central_fd(
@@ -605,140 +597,93 @@ def tune_central_fd(
     spot_rel_grid=(1e-3, 2e-3, 5e-3, 1e-2, 2e-2, 3.5e-2, 5e-2, 8e-2),
     vol_grid=(1e-3, 2e-3, 5e-3, 1e-2, 2e-2, 4e-2, 7e-2), block_size=4096,
 ):
-    """Select central-FD spot and vol bump sizes on an independent pilot stream."""
+    """Select central-FD spot and vol bump sizes on an independent pilot stream.
+
+    Never reads the deterministic reference.
+    """
     _validate_model_contract(model, contract)
     _validate_count(target_paths, "Target paths")
     _validate_count(pilot_paths, "Pilot paths")
     _validate_count(block_size, "Block size", 1)
-
-    spot_candidates = _fd_ladder([model.spot * r for r in spot_rel_grid], 0.8 * (model.spot - contract.barrier), append_cap=True)
-    vol_candidates = _fd_ladder(vol_grid, 0.4 * model.volatility)
-    dt = np.diff(contract.monitoring_times, prepend=0.0)
-    m, carry, discount = len(dt), model.rate - model.dividend, math.exp(-model.rate * contract.maturity)
+    spot_ladder = _bump_ladder([model.spot * r for r in spot_rel_grid],
+                               0.8 * (model.spot - contract.barrier), append_cap=True)
+    vol_ladder = _bump_ladder([h for h in vol_grid if h > 0.0], 0.4 * model.volatility)
     rng = np.random.default_rng(seed)
-    idx_s_hi, idx_s_lo = len(spot_candidates) - 1, max(0, len(spot_candidates) - 2)
-    idx_v_hi, idx_v_lo = len(vol_candidates) - 1, max(0, len(vol_candidates) - 2)
-    spot_moments, vol_moments = _VectorMoments(len(spot_candidates) + 1), _VectorMoments(len(vol_candidates) + 1)
-
+    spot_moments, vol_moments = _VectorMoments(len(spot_ladder) + 1), _VectorMoments(len(vol_ladder) + 1)
     for start in range(0, pilot_paths, block_size):
-        z = rng.standard_normal((min(block_size, pilot_paths - start), m))
-        log_rel, min_log_rel, _, _ = _simulate_gbm_log_min_and_terminal(dt, carry, model.volatility, z)
-        spot_cols = [
-            (_fd_payoff_at_spot(model.spot + h, contract.strike, contract.barrier, discount, log_rel, min_log_rel)
-             - _fd_payoff_at_spot(model.spot - h, contract.strike, contract.barrier, discount, log_rel, min_log_rel)) / (2.0 * h)
-            for h in spot_candidates
-        ]
-        spot_moments.update(*spot_cols, spot_cols[idx_s_hi] - spot_cols[idx_s_lo])
-        vol_cols = [
-            (_fd_payoff_at_vol(model, contract, model.volatility + h, dt, z)
-             - _fd_payoff_at_vol(model, contract, model.volatility - h, dt, z)) / (2.0 * h)
-            for h in vol_candidates
-        ]
-        vol_moments.update(*vol_cols, vol_cols[idx_v_hi] - vol_cols[idx_v_lo])
-
-    def _pick(candidates, moments, hi, lo):
-        hs = np.asarray(candidates, dtype=float)
-        variances = np.maximum(moments.m2[:-1] / (moments.n - 1), 0.0)
-        denom = hs[hi] ** 2 - hs[lo] ** 2
-        c_b = moments.mean[-1] / denom
-        var_cb = max(moments.m2[-1] / (moments.n - 1), 0.0) / (moments.n * denom * denom)
-        c_b_sq = max(0.25 * var_cb, c_b * c_b - var_cb)
-        c_v = float(np.median(hs[len(hs) // 2:] * variances[len(hs) // 2:]))
-        pred_mse = c_b_sq * (hs ** 4) + np.maximum(variances, 0.5 * c_v / hs) / target_paths
-        return float(hs[int(np.argmin(pred_mse))]), tuple(float(math.sqrt(x)) for x in pred_mse)
-
-    best_spot, spot_rmse = _pick(spot_candidates, spot_moments, idx_s_hi, idx_s_lo)
-    best_vol, vol_rmse = _pick(vol_candidates, vol_moments, idx_v_hi, idx_v_lo)
-    return FDBumpPilot(best_spot, best_vol, int(pilot_paths), int(target_paths), seed,
-                       spot_candidates, vol_candidates, spot_rmse, vol_rmse)
+        z = rng.standard_normal((min(block_size, pilot_paths - start), len(contract.monitoring_times)))
+        _, by_spot, by_vol = _central_differences(model, contract, z, spot_ladder, vol_ladder)
+        spot_moments.update(*by_spot, by_spot[-1] - by_spot[-2])
+        vol_moments.update(*by_vol, by_vol[-1] - by_vol[-2])
+    bump_spot, spot_rmse = _pick_bump(spot_ladder, spot_moments, target_paths)
+    bump_vol, vol_rmse = _pick_bump(vol_ladder, vol_moments, target_paths)
+    return FDBumpPilot(bump_spot, bump_vol, int(pilot_paths), int(target_paths), seed,
+                       spot_ladder, vol_ladder, spot_rmse, vol_rmse)
 
 
 def estimate_central_fd(model, contract, *, n_paths, seed, bump_spot, bump_vol, block_size=4096):
-    """Central finite differences with common random numbers for price, delta and vega."""
+    """Central finite differences with common random numbers for price, delta and vega.
+
+    One observation takes 5 payoffs on 3 simulated paths.
+    """
     _validate_model_contract(model, contract)
     if not (math.isfinite(bump_spot) and 0.0 < bump_spot < model.spot - contract.barrier):
         raise ValueError("bump_spot must satisfy 0 < bump_spot < spot - barrier.")
     if not (math.isfinite(bump_vol) and 0.0 < bump_vol < model.volatility):
         raise ValueError("bump_vol must satisfy 0 < bump_vol < volatility.")
-    dt = np.diff(contract.monitoring_times, prepend=0.0)
-    m, carry = len(dt), model.rate - model.dividend
-    discount = math.exp(-model.rate * contract.maturity)
 
-    def _block(n, rng):
-        z = rng.standard_normal((n, m))
-        log_rel, min_log_rel, _, _ = _simulate_gbm_log_min_and_terminal(dt, carry, model.volatility, z)
-        y0 = _fd_payoff_at_spot(model.spot, contract.strike, contract.barrier, discount, log_rel, min_log_rel)
-        delta = (
-            _fd_payoff_at_spot(model.spot + bump_spot, contract.strike, contract.barrier, discount, log_rel, min_log_rel)
-            - _fd_payoff_at_spot(model.spot - bump_spot, contract.strike, contract.barrier, discount, log_rel, min_log_rel)
-        ) / (2.0 * bump_spot)
-        vega = (
-            _fd_payoff_at_vol(model, contract, model.volatility + bump_vol, dt, z)
-            - _fd_payoff_at_vol(model, contract, model.volatility - bump_vol, dt, z)
-        ) / (2.0 * bump_vol)
-        return y0, delta, vega
+    def sampler(n, rng):
+        z = rng.standard_normal((n, len(contract.monitoring_times)))
+        payoff, (delta,), (vega,) = _central_differences(model, contract, z, (bump_spot,), (bump_vol,))
+        return payoff, delta, vega
 
-    return _run(
-        model, contract, n_paths, seed, block_size, _block, "central_fd",
-        path_multiplier=5, step_multiplier=3, bump_spot=float(bump_spot), bump_vol=float(bump_vol),
-    )
+    return _run(model, contract, n_paths, seed, block_size, sampler, "central_fd", paths=5, trajectories=3,
+                bump_spot=float(bump_spot), bump_vol=float(bump_vol))
 
 
-def _oss_propagate(model, contract, dt, n, rng):
-    """Propagate Glasserman-Staum one-step survival state and (S_0, sigma) sensitivities."""
-    sigma, inv_sigma = model.volatility, 1.0 / model.volatility
-    carry, log_b = model.rate - model.dividend, math.log(contract.barrier)
-    root_dt = np.sqrt(dt)
-    mu, s = (carry - 0.5 * sigma * sigma) * dt, sigma * root_dt
-    eps = 2.0 ** -53
+def _oss_propagate(model, contract, steps, n, rng):
+    """Move n paths through the first `steps` dates, each step conditional on surviving it.
 
-    x = np.full(n, math.log(model.spot), dtype=float)
-    dx_s = np.full(n, 1.0 / model.spot, dtype=float)
-    dx_v = np.zeros(n, dtype=float)
-    log_w = np.zeros(n, dtype=float)
-    dlogw_s = np.zeros(n, dtype=float)
-    dlogw_v = np.zeros(n, dtype=float)
-
-    for i in range(len(dt)):
-        si, mui, rdi = float(s[i]), float(mu[i]), float(root_dt[i])
-        inv_si = 1.0 / si
-        a = (log_b - x - mui) * inv_si
+    Returns X = log S, its derivatives in S_0 and sigma, the survival weight W, and the
+    derivatives of log W. Uniforms are drawn step by step, so memory stays O(n).
+    """
+    dt, mu, s = _steps(model, contract)
+    log_b, inv_sigma, eps = math.log(contract.barrier), 1.0 / model.volatility, 2.0 ** -53
+    x, dx_s = np.full(n, math.log(model.spot)), np.full(n, 1.0 / model.spot)
+    dx_v, log_w, dlogw_s, dlogw_v = np.zeros((4, n))
+    for i in range(steps):
+        si, mui, inv_si = float(s[i]), float(mu[i]), 1.0 / float(s[i])
+        a = (log_b - x - mui) * inv_si  # the path survives the step if Z > a
         da_s = -dx_s * inv_si
         da_v = -dx_v * inv_si + (si - a) * inv_sigma
         lam_a, log_sf_a, sf_a = _inv_mills_and_log_sf(a)
         log_w += log_sf_a
         dlogw_s -= lam_a * da_s
         dlogw_v -= lam_a * da_v
-        ui = np.clip(rng.random(n), eps, 1.0 - eps)
-        log_ui = np.log(ui)
-        z = _sample_lower_truncated_normal(a, ui, log_ui, log_sf_a, sf_a)
-        ratio = np.where(lam_a > 0.0, np.exp(np.minimum(log_ui + 0.5 * (z - a) * (z + a), 0.0)), 0.0)
-        one_minus_ratio = 1.0 - ratio
+        u = np.clip(rng.random(n), eps, 1.0 - eps)
+        log_u = np.log(u)
+        z = _sample_lower_truncated_normal(a, u, log_u, log_sf_a, sf_a)
+        # dZ/da = lambda(a) / lambda(Z) = u phi(a) / phi(Z), because Phi(-Z) = u Phi(-a).
+        ratio = np.where(lam_a > 0.0, np.exp(np.minimum(log_u + 0.5 * (z - a) * (z + a), 0.0)), 0.0)
         x = x + mui + si * z
-        dx_s = one_minus_ratio * dx_s
-        dx_v = one_minus_ratio * dx_v + rdi * ((z - si) + ratio * (si - a))
+        dx_s = (1.0 - ratio) * dx_s
+        dx_v = (1.0 - ratio) * dx_v + math.sqrt(dt[i]) * ((z - si) + ratio * (si - a))
     return x, dx_s, dx_v, np.exp(log_w), dlogw_s, dlogw_v
 
 
 def estimate_one_step_survival(model, contract, *, n_paths, seed, block_size=4096):
     """Glasserman-Staum (2001) one-step survival with exact pathwise delta and vega."""
-    _validate_model_contract(model, contract)
-    dt = np.diff(contract.monitoring_times, prepend=0.0)
-    discount = math.exp(-model.rate * contract.maturity)
-
-    def _block(n, rng):
-        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(model, contract, dt, n, rng)
+    def sampler(n, rng):
+        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(
+            model, contract, len(contract.monitoring_times), n, rng)
         s_t = np.exp(x)
-        itm = s_t < contract.strike
-        intrinsic = np.where(itm, contract.strike - s_t, 0.0)
-        dw = discount * w
-        return (
-            dw * intrinsic,
-            dw * (intrinsic * dlogw_s - np.where(itm, s_t * dx_s, 0.0)),
-            dw * (intrinsic * dlogw_v - np.where(itm, s_t * dx_v, 0.0)),
-        )
+        paid = s_t < contract.strike
+        intrinsic = np.where(paid, contract.strike - s_t, 0.0)
+        dw = _discount(model, contract) * w
+        return (dw * intrinsic, dw * (intrinsic * dlogw_s - np.where(paid, s_t * dx_s, 0.0)),
+                dw * (intrinsic * dlogw_v - np.where(paid, s_t * dx_v, 0.0)))
 
-    return _run(model, contract, n_paths, seed, block_size, _block, "one_step_survival")
+    return _run(model, contract, n_paths, seed, block_size, sampler, "one_step_survival")
 
 
 def estimate_oss_conditional(model, contract, *, n_paths, seed, block_size=4096):
@@ -746,23 +691,16 @@ def estimate_oss_conditional(model, contract, *, n_paths, seed, block_size=4096)
     _validate_model_contract(model, contract)
     _validate_count(n_paths, "Paths")
     _validate_count(block_size, "Block size", 1)
-    dt = np.diff(contract.monitoring_times, prepend=0.0)
-    carry = model.rate - model.dividend
-    discount = math.exp(-model.rate * contract.maturity)
-    if len(dt) == 1:
-        val, dx, _, dsig, _ = _final_step_values(
-            math.log(model.spot), contract.strike, contract.barrier, carry, model.volatility, float(dt[0])
-        )
-        return BarrierGreekEstimate(
-            "oss_conditional", float(discount * val), 0.0, float(discount * dx / model.spot), 0.0,
-            float(discount * dsig), 0.0, int(n_paths), int(n_paths), int(n_paths),
-        )
-    dt_last = float(dt[-1])
+    discount, steps = _discount(model, contract), len(contract.monitoring_times) - 1
+    if steps == 0:  # nothing is left to simulate
+        h, h_x, _, h_sig, _ = _final_step_values(model, contract, math.log(model.spot))
+        mean = (discount * h, discount * h_x / model.spot, discount * h_sig)
+        return _estimate("oss_conditional", contract, n_paths, mean, (0.0, 0.0, 0.0))
 
-    def _block(n, rng):
-        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(model, contract, dt[:-1], n, rng)
-        h, h_x, _, h_sig, _ = _final_step_values(x, contract.strike, contract.barrier, carry, model.volatility, dt_last)
+    def sampler(n, rng):
+        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(model, contract, steps, n, rng)
+        h, h_x, _, h_sig, _ = _final_step_values(model, contract, x)
         dw = discount * w
         return dw * h, dw * (h * dlogw_s + h_x * dx_s), dw * (h * dlogw_v + h_x * dx_v + h_sig)
 
-    return _run(model, contract, n_paths, seed, block_size, _block, "oss_conditional")
+    return _run(model, contract, n_paths, seed, block_size, sampler, "oss_conditional")
