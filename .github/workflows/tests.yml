@@ -29,9 +29,36 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: python -m pip install .
+      - run: python -c "from mcpricing import native; assert native.available(), 'native extension failed to build'; print(native.backend_info())"
       - run: python -m unittest discover -s tests -v
       - run: mcpricing price --samples 2000
       - run: mcpricing benchmark --scenarios mixture --strikes 100 --sizes 1000 --groups 2 --repeats 2 --pilot-samples 500 --bootstrap 100 --output smoke-results
+  no-compiler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Remove C/C++ compilers from runner
+        run: |
+          sudo rm -f /usr/bin/gcc* /usr/bin/g++* /usr/bin/cc /usr/bin/c++ /usr/bin/clang*
+          if command -v g++ >/dev/null 2>&1; then exit 1; fi
+      - run: python -m pip install .
+      - name: Verify graceful fallback disabled and explicit error raised
+        run: |
+          python - <<'EOF'
+          from mcpricing import native
+          from mcpricing.gbm import AsianPut, GBM
+          assert not native.available(), "expected native.available() to be False without a compiler"
+          try:
+              native.price_asian(GBM(), AsianPut(100.0, (1.0,), 1.0), n_paths=10, seed=1)
+              raise SystemExit("expected RuntimeError when native extension is missing")
+          except RuntimeError:
+              pass
+          EOF
+      - run: python -m unittest discover -s tests -v
   independent-reference:
     runs-on: ubuntu-latest
     steps:

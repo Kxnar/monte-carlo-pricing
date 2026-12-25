@@ -1,14 +1,14 @@
-"""Reproducible benchmark comparing native C++17 kernel against NumPy baselines."""
+"""Reproducible benchmark comparing native C++17 scalar & AVX2 kernels against NumPy baselines."""
 from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import platform
-import statistics
 import subprocess
 import sys
 import time
@@ -23,10 +23,8 @@ from mcpricing import native
 from mcpricing.asian import (
     AsianEstimate,
     ControlFit,
-    contract_signature,
     fit_control as ref_fit_control,
     geometric_put,
-    model_signature,
     price_asian as ref_price_asian,
 )
 from mcpricing.gbm import AsianPut, GBM
@@ -34,6 +32,10 @@ from mcpricing.gbm import AsianPut, GBM
 
 LOCK_PATH = Path.home() / ".cache" / "mcpricing" / "bench.lock"
 STALE_LOCK_SECONDS = 30 * 60
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 @contextmanager
@@ -253,8 +255,8 @@ def _cpu_name() -> str:
     return platform.processor() or platform.machine()
 
 
-def _component_breakdown(model: GBM, contract: AsianPut, n_paths: int, repeats: int) -> dict:
-    """Measure time spent in RNG, exponentials, and the rest for NumPy vs native."""
+def _component_breakdown(model: GBM, contract: AsianPut, n_paths: int, repeats: int, has_avx2: bool) -> dict:
+    """Measure time spent in RNG, exponentials, and the rest for NumPy vs scalar vs AVX2."""
     m = len(contract.fixing_times)
     total_pf = n_paths * m
     bs = 8192
@@ -276,19 +278,30 @@ def _component_breakdown(model: GBM, contract: AsianPut, n_paths: int, repeats: 
     def np_full_iid():
         price_asian_numpy_price_only(model, contract, n_paths=n_paths, seed=12345, method="iid", block_size=bs)
 
-    def nat_full_iid():
-        native.price_asian(model, contract, n_paths=n_paths, seed=12345, method="iid", threads=1)
-
-    funcs = {
+    funcs: dict[str, callable] = {
         "numpy_rng": np_rng_only,
         "numpy_exp": np_exp_only,
         "numpy_price_only_iid": np_full_iid,
-        "native_iid": nat_full_iid,
+        "scalar_iid": lambda: native._ext.price_asian(
+            model.spot, model.rate, model.dividend, model.volatility,
+            contract.strike, contract.maturity, list(contract.fixing_times),
+            n_paths, 12345, method="iid", threads=1, backend="scalar",
+        ),
+        "scalar_philox": lambda: native._ext.benchmark_stages(n_paths, m, 12345, "philox", "scalar"),
+        "scalar_philox_invnorm": lambda: native._ext.benchmark_stages(n_paths, m, 12345, "philox_invnorm", "scalar"),
+        "scalar_exp": lambda: native._ext.benchmark_stages(n_paths, m, 12345, "exp", "scalar"),
     }
-    if hasattr(native._ext, "benchmark_stages"):
-        funcs["native_philox_only"] = lambda: native._ext.benchmark_stages(n_paths, m, 12345, "philox", "auto")
-        funcs["native_philox_invnorm"] = lambda: native._ext.benchmark_stages(n_paths, m, 12345, "philox_invnorm", "auto")
-        funcs["native_exp_only"] = lambda: native._ext.benchmark_stages(n_paths, m, 12345, "exp", "auto")
+    if has_avx2:
+        funcs.update({
+            "avx2_iid": lambda: native._ext.price_asian(
+                model.spot, model.rate, model.dividend, model.volatility,
+                contract.strike, contract.maturity, list(contract.fixing_times),
+                n_paths, 12345, method="iid", threads=1, backend="avx2",
+            ),
+            "avx2_philox": lambda: native._ext.benchmark_stages(n_paths, m, 12345, "philox", "avx2"),
+            "avx2_philox_invnorm": lambda: native._ext.benchmark_stages(n_paths, m, 12345, "philox_invnorm", "avx2"),
+            "avx2_exp": lambda: native._ext.benchmark_stages(n_paths, m, 12345, "exp", "avx2"),
+        })
 
     raw = _interleaved_time(funcs, repeats=repeats, warmup=2)
     summary = {k: _summarize_seconds(v, total_pf) for k, v in raw.items()}
@@ -296,28 +309,36 @@ def _component_breakdown(model: GBM, contract: AsianPut, n_paths: int, repeats: 
     np_total = summary["numpy_price_only_iid"]["ns_per_path_fixing"]["median"]
     np_rng = summary["numpy_rng"]["ns_per_path_fixing"]["median"]
     np_exp = summary["numpy_exp"]["ns_per_path_fixing"]["median"]
-    summary["derived_ns_per_path_fixing"] = {
+
+    derived: dict[str, float] = {
         "numpy_total": np_total,
         "numpy_rng": np_rng,
         "numpy_exp": np_exp,
         "numpy_other": max(0.0, np_total - np_rng - np_exp),
     }
-    if "native_philox_invnorm" in summary and "native_exp_only" in summary:
-        nat_total = summary["native_iid"]["ns_per_path_fixing"]["median"]
-        nat_philox = summary["native_philox_only"]["ns_per_path_fixing"]["median"]
-        nat_rng = summary["native_philox_invnorm"]["ns_per_path_fixing"]["median"]
-        nat_exp = summary["native_exp_only"]["ns_per_path_fixing"]["median"]
-        summary["derived_ns_per_path_fixing"].update({
-            "native_total": nat_total,
-            "native_philox": nat_philox,
-            "native_invnorm_est": max(0.0, nat_rng - nat_philox),
-            "native_rng_total": nat_rng,
-            "native_exp": nat_exp,
-            "native_other": max(0.0, nat_total - nat_rng - nat_exp),
-            "saved_rng_ns": np_rng - nat_rng,
-            "saved_exp_ns": np_exp - nat_exp,
-            "saved_other_ns": (np_total - np_rng - np_exp) - max(0.0, nat_total - nat_rng - nat_exp),
+    for prefix in ("scalar", "avx2"):
+        if f"{prefix}_iid" not in summary:
+            continue
+        tot = summary[f"{prefix}_iid"]["ns_per_path_fixing"]["median"]
+        ph = summary[f"{prefix}_philox"]["ns_per_path_fixing"]["median"]
+        rng = summary[f"{prefix}_philox_invnorm"]["ns_per_path_fixing"]["median"]
+        ex = summary[f"{prefix}_exp"]["ns_per_path_fixing"]["median"]
+        other = max(0.0, tot - rng - ex)
+        derived.update({
+            f"{prefix}_total": tot,
+            f"{prefix}_philox": ph,
+            f"{prefix}_invnorm_est": max(0.0, rng - ph),
+            f"{prefix}_rng_total": rng,
+            f"{prefix}_exp": ex,
+            f"{prefix}_other": other,
         })
+    if "avx2_total" in derived:
+        derived.update({
+            "avx2_saved_vs_numpy_rng_ns": np_rng - derived["avx2_rng_total"],
+            "avx2_saved_vs_numpy_exp_ns": np_exp - derived["avx2_exp"],
+            "avx2_saved_vs_numpy_other_ns": derived["numpy_other"] - derived["avx2_other"],
+        })
+    summary["derived_ns_per_path_fixing"] = derived
     return summary
 
 
@@ -330,45 +351,47 @@ def run_benchmark(
     thread_counts: tuple[int, ...] = (1, 2, 4, 6),
     include_numpy: bool = True,
     include_ref_numpy: bool = True,
+    include_scalar: bool = True,
     include_breakdown: bool = True,
-    backend: str = "auto",
 ) -> dict:
     if not native.available():
         raise RuntimeError("mcpricing._native is not built; cannot benchmark native kernel.")
 
     model = GBM(spot=100.0, rate=0.03, dividend=0.01, volatility=0.2)
     info = native.backend_info()
+    has_avx2 = bool(info["avx2_compiled"] and info["cpu_avx2_fma"])
     rows = []
 
     for m in fixing_counts:
         contract = AsianPut(100.0, tuple((i + 1) / m for i in range(m)), 1.0)
         fit_nat = native.fit_control(model, contract, pilot_paths=16384, seed=100 + m)
         fit_np = ref_fit_control(model, contract, pilot_paths=16384, seed=200 + m)
+        known_g = float(geometric_put(model, contract))
 
         for n_paths in path_counts:
             pf = n_paths * m
             for method in methods:
                 ctrl_nat = fit_nat if method == "geometric_cv" else None
                 ctrl_np = fit_np if method == "geometric_cv" else None
-                known = float(geometric_put(model, contract)) if method == "geometric_cv" else 0.0
                 coeff = float(fit_nat.coefficient) if method == "geometric_cv" else 0.0
+                known = known_g if method == "geometric_cv" else 0.0
 
-                funcs: dict[str, callable] = {
-                    "native_1t": (
-                        lambda c=contract, n=n_paths, meth=method, cf=coeff, kn=known, be=backend:
+                funcs: dict[str, callable] = {}
+                if has_avx2:
+                    funcs["native_avx2_1t"] = (
+                        lambda c=contract, n=n_paths, meth=method, cn=ctrl_nat:
+                        native.price_asian(model, c, n_paths=n, seed=42, method=meth, control=cn, threads=1)
+                    )
+                if include_scalar or not has_avx2:
+                    funcs["native_scalar_1t"] = (
+                        lambda c=contract, n=n_paths, meth=method, cf=coeff, kn=known:
                         native._ext.price_asian(
                             model.spot, model.rate, model.dividend, model.volatility,
                             c.strike, c.maturity, list(c.fixing_times),
                             n, 42, method=meth, coefficient=cf, known_geometric=kn,
-                            threads=1, backend=be,
+                            threads=1, backend="scalar",
                         )
                     )
-                    if backend != "auto"
-                    else (
-                        lambda c=contract, n=n_paths, meth=method, cn=ctrl_nat:
-                        native.price_asian(model, c, n_paths=n, seed=42, method=meth, control=cn, threads=1)
-                    )
-                }
                 if include_numpy:
                     funcs["numpy_price_only"] = (
                         lambda c=contract, n=n_paths, meth=method, cn=ctrl_np:
@@ -388,14 +411,17 @@ def run_benchmark(
                     "method": method,
                     "results": {k: _summarize_seconds(v, pf) for k, v in raw.items()},
                 }
-                nat_med = row["results"]["native_1t"]["seconds"]["median"]
+                primary_key = "native_avx2_1t" if has_avx2 else "native_scalar_1t"
+                nat_med = row["results"][primary_key]["seconds"]["median"]
                 if "numpy_price_only" in row["results"]:
                     row["speedup_vs_price_only_numpy"] = row["results"]["numpy_price_only"]["seconds"]["median"] / nat_med
                 if "numpy_ref" in row["results"]:
                     row["speedup_vs_ref_numpy"] = row["results"]["numpy_ref"]["seconds"]["median"] / nat_med
+                if has_avx2 and "native_scalar_1t" in row["results"]:
+                    row["speedup_avx2_vs_scalar"] = row["results"]["native_scalar_1t"]["seconds"]["median"] / nat_med
                 rows.append(row)
 
-    # Thread scaling on 1,048,576 paths (or largest path count), 52 fixings (or largest), geometric_cv & iid.
+    # Thread scaling on largest fixing and path counts.
     scale_m = max(fixing_counts)
     scale_n = max(path_counts)
     scale_contract = AsianPut(100.0, tuple((i + 1) / scale_m for i in range(scale_m)), 1.0)
@@ -430,17 +456,29 @@ def run_benchmark(
     breakdown = None
     if include_breakdown:
         b_contract = AsianPut(100.0, tuple((i + 1) / 52.0 for i in range(52)), 1.0)
-        breakdown = _component_breakdown(model, b_contract, n_paths=262144, repeats=repeats)
+        breakdown = _component_breakdown(model, b_contract, n_paths=262144, repeats=repeats, has_avx2=has_avx2)
 
     compiler_flags = (
         {"base": ["/O2", "/std:c++17", "/EHsc"], "avx2_tu": ["/arch:AVX2"]}
         if sys.platform == "win32"
         else {"base": ["-O3", "-std=c++17"], "avx2_tu": ["-mavx2", "-mfma"]}
     )
+    source_files = [
+        "mcpricing/native.py",
+        "native/philox.hpp",
+        "native/inv_norm.hpp",
+        "native/kernel.hpp",
+        "native/kernel_impl.hpp",
+        "native/kernel_scalar.cpp",
+        "native/kernel_avx2.cpp",
+        "native/bindings.cpp",
+        "benchmarks/kernel_bench.py",
+    ]
 
     return {
         "metadata": {
             "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "command": " ".join(sys.argv),
             "cpu": _cpu_name(),
             "platform": platform.platform(),
             "python": sys.version,
@@ -448,8 +486,8 @@ def run_benchmark(
             "compiler": info["compiler"],
             "compiler_flags": compiler_flags,
             "backend_info": info,
-            "requested_backend": backend,
             "repeats": repeats,
+            "source_hashes": {f: _sha256(REPO_ROOT / f) for f in source_files if (REPO_ROOT / f).exists()},
         },
         "single_thread_matrix": rows,
         "thread_scaling": thread_scaling,
@@ -462,19 +500,20 @@ def _print_summary(report: dict) -> None:
     print(f"CPU: {meta['cpu']} | Compiler: {meta['compiler']} | Active ISA: {meta['backend_info']['active']}")
     print(f"Python: {meta['python'].splitlines()[0]} | NumPy: {meta['numpy']} | Repeats: {meta['repeats']}")
     print()
-    print(f"{'Fix':>3} {'Paths':>9} {'Method':<13} {'Native(ns/pf)':>14} {'PriceOnlyNP':>13} {'RefNP':>10} {'vsPriceNP':>10} {'vsRefNP':>9}")
+    print(f"{'Fix':>3} {'Paths':>9} {'Method':<13} {'AVX2(ns/pf)':>18} {'Scalar':>8} {'PriceNP':>8} {'RefNP':>8} {'vsPriceNP':>9} {'vsScalar':>8}")
     for row in report["single_thread_matrix"]:
-        nat = row["results"]["native_1t"]["ns_per_path_fixing"]
-        po = row["results"].get("numpy_price_only", {}).get("ns_per_path_fixing", {}).get("median", float("nan"))
-        rf = row["results"].get("numpy_ref", {}).get("ns_per_path_fixing", {}).get("median", float("nan"))
+        res = row["results"]
+        avx = res.get("native_avx2_1t", res.get("native_scalar_1t"))["ns_per_path_fixing"]
+        sc = res.get("native_scalar_1t", {}).get("ns_per_path_fixing", {}).get("median", float("nan"))
+        po = res.get("numpy_price_only", {}).get("ns_per_path_fixing", {}).get("median", float("nan"))
+        rf = res.get("numpy_ref", {}).get("ns_per_path_fixing", {}).get("median", float("nan"))
         sp_po = row.get("speedup_vs_price_only_numpy", float("nan"))
-        sp_rf = row.get("speedup_vs_ref_numpy", float("nan"))
+        sp_sc = row.get("speedup_avx2_vs_scalar", float("nan"))
         print(
             f"{row['fixings']:>3} {row['n_paths']:>9} {row['method']:<13} "
-            f"{nat['median']:>7.2f} [{nat['q1']:.2f}-{nat['q3']:.2f}] "
-            f"{po:>10.2f} "
-            f"{rf:>10.2f} "
-            f"{sp_po:>9.2f}x {sp_rf:>8.2f}x"
+            f"{avx['median']:>6.2f} [{avx['q1']:.2f}-{avx['q3']:.2f}] "
+            f"{sc:>8.2f} {po:>8.2f} {rf:>8.2f} "
+            f"{sp_po:>8.2f}x {sp_sc:>7.2f}x"
         )
     print()
     print("Thread scaling:")
@@ -491,11 +530,12 @@ def _print_summary(report: dict) -> None:
         print()
         print("Component breakdown (52 fixings, 262,144 paths, ns/path-fixing):")
         print(f"  NumPy price-only: total={d['numpy_total']:.2f}, rng={d['numpy_rng']:.2f}, exp={d['numpy_exp']:.2f}, other={d['numpy_other']:.2f}")
-        if "native_total" in d:
-            print(
-                f"  Native (1T):      total={d['native_total']:.2f}, philox={d['native_philox']:.2f}, "
-                f"invnorm~={d['native_invnorm_est']:.2f}, exp={d['native_exp']:.2f}, other={d['native_other']:.2f}"
-            )
+        for prefix in ("scalar", "avx2"):
+            if f"{prefix}_total" in d:
+                print(
+                    f"  Native {prefix:<6} 1T: total={d[f'{prefix}_total']:.2f}, philox={d[f'{prefix}_philox']:.2f}, "
+                    f"invnorm~={d[f'{prefix}_invnorm_est']:.2f}, exp={d[f'{prefix}_exp']:.2f}, other={d[f'{prefix}_other']:.2f}"
+                )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -503,8 +543,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True, help="Path to write JSON benchmark output.")
     parser.add_argument("--repeats", type=int, default=15, help="Interleaved repeats per case (default: 15).")
     parser.add_argument("--quick", action="store_true", help="Short run for iterative optimization checks.")
-    parser.add_argument("--native-only", action="store_true", help="Skip NumPy baselines (for fast kernel iteration).")
-    parser.add_argument("--backend", choices=("auto", "scalar", "avx2"), default="auto")
+    parser.add_argument("--native-only", action="store_true", help="Skip NumPy baselines.")
     args = parser.parse_args(argv)
 
     if args.quick:
@@ -516,8 +555,8 @@ def main(argv: list[str] | None = None) -> int:
             thread_counts=(1, 4),
             include_numpy=not args.native_only,
             include_ref_numpy=False,
+            include_scalar=True,
             include_breakdown=not args.native_only,
-            backend=args.backend,
         )
     else:
         kwargs = dict(
@@ -528,8 +567,8 @@ def main(argv: list[str] | None = None) -> int:
             thread_counts=(1, 2, 4, 6),
             include_numpy=not args.native_only,
             include_ref_numpy=not args.native_only,
+            include_scalar=True,
             include_breakdown=not args.native_only,
-            backend=args.backend,
         )
 
     with bench_lock():

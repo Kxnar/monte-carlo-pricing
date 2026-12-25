@@ -1,0 +1,68 @@
+# Native Asian Put Kernel — Pass 1 Engineering Log
+
+## Estimator & Cost Specification
+
+- **Quantity estimated**: Risk-neutral price of a discretely monitored arithmetic-average Asian put under GBM,
+  $$\text{Price} = e^{-rT}\,\mathbb{E}\!\left[\max\!\left(K - \frac{1}{m}\sum_{j=1}^m S_{t_j},\,0\right)\right].$$
+- **Estimators**:
+  1. `iid`: Plain Monte Carlo average of discounted arithmetic put payoffs. Unbiased; one independent observation = 1 path.
+  2. `antithetic`: Average of discounted arithmetic put payoffs over antithetic shock pairs $(Z, -Z)$. Unbiased by symmetry of $Z \sim \mathcal{N}(0, I_m)$; one independent observation = 1 antithetic pair (2 paths).
+  3. `geometric_cv`: Control variate $X - \hat\beta\,(Y - \mathbb{E}[Y])$ where $Y$ is the discounted geometric-average put payoff, $\mathbb{E}[Y]$ is computed in closed form (`mcpricing.asian.geometric_put`), and $\hat\beta$ is fitted on an independent pilot stream (`STREAM_PILOT = 1`, distinct seed) and frozen before production (`STREAM_PRODUCTION = 0`). Unbiased conditional on the frozen $\hat\beta$; one independent observation = 1 production path.
+- **Costs counted**: Wall-clock time per production estimate (`seconds`) and normalized per path-fixing (`ns / (n_paths * n_fixings)`), excluding one-off pilot fitting (reported separately when relevant) and excluding any vega terms (unlike `mcpricing.gbm.path_summaries`). Headline speedups compare against a price-only, L2-blocked, in-place NumPy baseline (`price_asian_numpy_price_only` in `benchmarks/kernel_bench.py`), not just the reference `mcpricing.asian.price_asian` (which also computes pathwise vega).
+
+## Architecture & Accuracy Summary
+
+- **Code layout**: Scalar (`ScalarSimd`, `width=1, tile=1`) and AVX2+FMA (`Avx2Simd`, `width=4, tile=64`) are two instantiations of the same templated path/tile/chunk engine in `native/kernel_impl.hpp`. Only `native/kernel_avx2.cpp` is compiled with `/arch:AVX2` (MSVC) or `-mavx2 -mfma` (GCC/Clang); `native/kernel_scalar.cpp` and `native/bindings.cpp` use baseline ISA flags, and AVX2 entry points are marked `noinline` and dispatched via a runtime CPUID + OSXSAVE/XGETBV check.
+- **RNG**: Counter-based Philox4x32-10 keyed by the 64-bit seed `(k0, k1)` with counter `(obs_lo, obs_hi, fixing_pair_idx, stream_tag)`. Each 128-bit output produces two symmetric 52-bit uniforms $(k + \tfrac{1}{2}) 2^{-52} \in [2^{-53}, 1 - 2^{-53}]$ with exact symmetry $u(k) + u(2^{52}-1-k) = 1$. Verified against all three published Random123 `tests/kat_vectors` vectors.
+- **Inverse normal CDF**: Wichura AS 241 (1988). Measured maximum error across 24,015 points spanning $[10^{-300}, 1 - 10^{-16}]$ (saved in `results/native-kernel-v1/reference_validation.json`):
+  - **Scalar** vs `scipy.special.ndtri`: max rel error **`8.17e-16`** (max abs `2.13e-14` in deep $10^{-300}$ tail; `3.55e-15` in Philox range $[2^{-53}, 1 - 2^{-53}]$); exact `0.0` difference vs `statistics.NormalDist().inv_cdf`.
+  - **AVX2** vs `scipy.special.ndtri`: max rel error **`9.57e-16`** (max abs `2.13e-14` full range; `3.55e-15` in Philox range); max rel error **`7.77e-16`** vs `statistics.NormalDist().inv_cdf`.
+- **Deterministic reference validation (`2^24 = 16,777,216` paths, 65,536 pilot paths)**:
+  Compared against `mcpricing.convolution.asian_put_reference` on all 6 cases of `mcpricing.workbench.asian_cases()` (full JSON in `results/native-kernel-v1/reference_validation.json`):
+
+| Case | Fixings | Conv. Ref Price | Ref. Refinement | IID z (SE) | Antithetic z (SE) | GeoCV z (SE) |
+|---|---:|---:|---:|---:|---:|---:|
+| `monthly-K80` | 12 | `0.093399241` | `2.22e-15` | `-0.279` (`1.79e-4`) | `-0.792` (`1.78e-4`) | `-0.077` (`1.71e-5`) |
+| `monthly-K100` | 12 | `4.036811338` | `3.55e-14` | `+0.985` (`1.46e-3`) | `-0.072` (`1.07e-3`) | `+1.314` (`3.73e-5`) |
+| `monthly-K120` | 12 | `18.381217494` | `9.95e-14` | `-1.337` (`2.69e-3`) | `-0.507` (`3.10e-4`) | `+0.097` (`5.83e-5`) |
+| `stress-52` | 52 | `16.312209087` | `2.84e-14` | `-1.514` (`4.33e-3`) | `-0.946` (`2.01e-3`) | `+1.831` (`3.61e-4`) |
+| `irregular` | 6 | `7.414150509` | `3.55e-15` | `-0.286` (`1.98e-3`) | `-0.098` (`9.69e-4`) | `+0.628` (`9.97e-5`) |
+| `one-fixing` | 1 | `6.457956739` | `0.00e+00` | `+2.580` (`2.28e-3`) | `+0.574` (`1.65e-3`) | `*` (`1.81e-17`) |
+
+  `*` On `one-fixing`, arithmetic and geometric averages are identical pathwise ($X \equiv Y$, $\hat\beta = 1.0$), so the control-variate estimator has zero theoretical variance. Its absolute error against the convolution reference is `9.41e-14` (`1.46e-14` relative), and its reported SE (`1.81e-17`) reflects only IEEE-754 rounding differences (yielding a degenerate ratio `z = +5197`).
+- **Determinism & threading**: Fixed `512`-observation chunks merged in chunk order via Chan's parallel moments merge give bitwise-identical `price` and `standard_error` for `threads` in `{1, 2, 3, 4, 6}` on both scalar and AVX2 backends.
+
+## Pass 1 Optimization Log
+
+Hardware: Intel Core i9-10900K @ 3.70 GHz (AVX2+FMA, no AVX-512), Windows 11, MSVC `194435228` (`/O2 /std:c++17 /EHsc`, plus `/arch:AVX2` on `native/kernel_avx2.cpp` only), Python 3.14.6, NumPy 2.5.4.
+All intermediate timings below are interleaved medians `[Q1–Q3]` in `ns / path-fixing` on 52 fixings, 65,536 paths, 1 thread (under `bench.lock` during a quiet slot).
+
+| Version | Change | 52f IID (ns/pf) | 52f Antithetic (ns/pf) | 52f GeoCV (ns/pf) | Price-only NumPy IID | Kept? | Notes |
+|---|---|---:|---:|---:|---:|---|---|
+| `v0` | Portable C++17 scalar baseline (`std::exp`, `std::log`, `std::sqrt`, scalar Philox + Wichura AS241) | `28.14 [28.09–28.37]` | `20.27 [20.19–20.30]` | `28.36 [28.12–28.43]` | `12.40 [12.32–12.48]` | Baseline (scalar path) | Slower than NumPy 2.5.4 because NumPy uses AVX2 SVML `exp` and Ziggurat while MSVC `std::exp`/`std::log` are scalar. |
+| `v1` | AVX2+FMA backend: 2-register 4-block Philox (`vpmuludq` + `vpsrlq` + `vpshufd`), 2x unrolled 8-path batching, Estrin deg-12 `exp_pd` (<1 ULP), Estrin `log_normal_pd`, branchless Wichura AS241, single-`exp` antithetic reciprocal `det * Y, det / Y` | `6.41 [6.31–6.55]` | `3.39 [3.34–3.42]` | `6.48 [6.43–6.54]` | `12.53 [12.39–12.74]` | **Yes** | **4.4x** faster than scalar (`v0`), **1.95x–2.58x** faster than price-only NumPy. Component breakdown (52f, 262k paths): `philox=1.23`, `invnorm~=3.84`, `exp=0.89`, `other=0.39` vs NumPy `rng=6.96`, `exp=4.93`, `other=0.56`. |
+| `v2` | Philox round rewrite using odd-lane round keys + `vpblendd` to remove `vpsrlq` shifts (plus stack chunk buffers & `noinline` AVX2 guards) | `6.81 [6.76–6.89]` | `3.52 [3.49–3.54]` | `6.89 [6.81–6.91]` | `13.23 [13.03–13.52]` | **Reverted Philox** (kept stack buffers & `noinline`) | **Did not work**: `philox` regressed from `1.23` to `1.52 ns/pf` (+23.6%, or ~+15% after normalizing for slight clock drift seen in NumPy `12.53 -> 13.23`). On Skylake/Comet Lake, 256-bit `vpsrlq` already executes on Ports 0+1, so replacing it with `vpblendd` added 4 uops/round and lengthened the round dependency chain. |
+| `v3` | Tiled 64-path Wichura AS241 tail-compaction (central rational on all 64 lanes with Montgomery paired `vdivpd` [1 div / 8 doubles] + bitmask-compacted AVX2 `inv_norm_tail_pd` on only the ~15% tail lanes) + Montgomery paired reciprocal in antithetic (`det / (y0 * y1)`) + unified `Simd` template refactor (`native/kernel_impl.hpp`) | *Pending quiet slot* | *Pending quiet slot* | *Pending quiet slot* | *Pending quiet slot* | **Implemented & verified** | Correctness verified (89/89 tests pass, AVX2 vs scalar `< 1e-12`, `2^24` convolution validation clean). Final 15-repeat benchmark (`benchmarks/kernel_bench.py`) awaits a quiet slot with no competing background worker jobs. |
+
+## Component Breakdown Analysis (`v1` Measured)
+
+At 52 fixings, 262,144 paths, 1 thread (`ns / path-fixing`, median over 11 interleaved repeats):
+
+| Stage | Price-only NumPy | Native AVX2 `v1` | Savings (`ns/pf`) |
+|---|---:|---:|---:|
+| Exponentials (`exp`) | `4.93` | `0.89` | `4.04` (5.5x faster) |
+| RNG + normal transform | `6.96` | `5.07` (`1.23` Philox + `3.84` inv_norm) | `1.89` (1.4x faster) |
+| Path arithmetic / payoff / moments | `0.56` | `0.39` | `0.17` |
+| **Total IID** | **`12.46`** | **`6.35`** | **`6.11` (1.96x faster)** |
+
+`v1` immediately identified the dominant remaining bottleneck: branchless Wichura AS241 (`3.84 ns/pf`, 60% of total runtime) was computing `log_normal_pd` + `vsqrtpd` + tail polynomials on 100% of draws even though 85% fall in the central region $|p - 0.5| \le 0.425$. That directly motivated `v3`'s 64-path tiled tail-compaction and Montgomery paired `vdivpd`.
+
+## Ideas for Pass 2
+
+1. **Sweep `TILE_PATHS` (`32, 64, 128`) and `DEFAULT_CHUNK_OBS` (`256, 512, 1024`)** on the `v3` tiled kernel once quiet-slot measurements establish the new `inv_norm` vs `philox` vs `exp` split.
+2. **Tail compaction micro-architecture**: In `v3`, the ~9.6 tail lanes per 64-path tile are gathered with a `_BitScanForward64` loop and scattered back. Test whether branchless 4-lane permutation compaction (`_mm256_permutevar8x32_epi32` with a 16-entry LUT) reduces branch mispredictions on the tail loop, or whether widening the central rational threshold (e.g. a custom degree-8/8 minimax rational on $|q| \le 0.46$, covering 92% of draws at `< 1e-14` relative error) beats AS241's 85% split.
+3. **Division-free `log_normal_pd` inside `inv_norm_tail_pd`**: Currently `log_normal_pd` computes `f = (m - 1) / (m + 1)` with a `vdivpd` before the polynomial. A direct minimax polynomial in $m - 1$ on $[1/\sqrt{2}, \sqrt{2}]$ eliminates that `vdivpd` on Port 0 (worth checking once tail work is measured in `v3`).
+4. **Uniform-step schedule specialization**: When `dt_j` is constant across fixings (monthly, weekly), hoist `drift_dt` and `vol_sqrt_dt` into invariant `__m256d` registers outside the fixing loop to avoid per-fixing L1 broadcast loads.
+5. **IID early-exit check**: Because $S_j > 0$, `arith_sum` is monotone increasing; for deep-OTM IID puts, skipping remaining fixings once all lanes in a tile exceed `strike_scaled` is exact (invalid for `geometric_cv` because $G \le A$). Measure whether a coarse check (e.g., every 8 fixings) pays off on ATM `K = 100` or only OTM strikes.
+6. **ARM64 NEON backend**: Instantiate `native/kernel_impl.hpp` with a `NeonSimd` (`float64x2_t`, `width=2`) wrapper for macOS Apple Silicon without duplicating any path logic.
+7. **Do not repeat**: Replacing `vpsrlq` with `vpblendd` + odd-lane keys in AVX2 Philox4x32-10 (`v2`) — already measured as a clear regression on Comet Lake/Skylake.
