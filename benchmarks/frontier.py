@@ -17,14 +17,15 @@ recorded reference, whose own accuracy is between 3e-12 and 3e-8.
 
 All methods run in NumPy on one thread. Heston uses one variance step per month; the
 time-stepping bias this leaves is part of the measured error.
-Timings are only valid on a quiet machine.
+Timings are only valid on a quiet machine. CPU seconds are stored too: their mean over the
+runs does not count time spent waiting for a core. A single value is rounded to 1/64 s.
 """
 import argparse
 import json
 import math
 from pathlib import Path
 import sys
-from time import perf_counter
+from time import perf_counter, process_time
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -112,10 +113,12 @@ def run(name, folder):
     rows, start = [], perf_counter()
     for i in order:
         method, budget, r = jobs[i]
+        cpu = process_time()
         values = recursion(name, ladder[budget]) if method == "recursion" else estimate(name, method, budget, r)
-        rows.append((method, budget, r, *values))
+        rows.append((method, budget, r, *values, process_time()-cpu))
     write_json(path, dict(problem=name, reference=reference, ladder=ladder, budgets=BUDGETS,
-                          columns=("method", "budget", "run", "price", "standard_error", "setup_seconds", "seconds"),
+                          columns=("method", "budget", "run", "price", "standard_error", "setup_seconds", "seconds",
+                                   "cpu_seconds"),
                           rows=rows, wall_seconds=perf_counter()-start, root_seed=ROOT_SEED,
                           command=" ".join(sys.argv), environment=environment_metadata()))
     print(f"{name} {perf_counter()-start:.0f}s", flush=True)
@@ -135,7 +138,9 @@ def summarise(record):
                             rmse=math.sqrt(square.mean()), rmse_low=float(low), rmse_high=float(high),
                             mean_standard_error=float(part[:, 1].mean()),
                             setup_seconds=float(np.median(part[:, 2])), seconds=float(np.median(part[:, 3])),
-                            seconds_low=float(np.quantile(part[:, 3], .25)), seconds_high=float(np.quantile(part[:, 3], .75))))
+                            seconds_low=float(np.quantile(part[:, 3], .25)),
+                            seconds_high=float(np.quantile(part[:, 3], .75)),
+                            cpu_seconds=float(part[:, 4].mean())))
     return out
 
 
@@ -152,7 +157,7 @@ def main():
         for r in summarise(json.loads((args.output/f"frontier-{name}.json").read_text(encoding="utf-8"))):
             print(f"{r['problem']:13s} {r['method']:10s} {r['budget']:7d} rmse {r['rmse']:.2e} [{r['rmse_low']:.1e}, "
                   f"{r['rmse_high']:.1e}] se {r['mean_standard_error']:.1e} | {r['seconds']:.4f} s "
-                  f"[{r['seconds_low']:.4f}, {r['seconds_high']:.4f}] setup {r['setup_seconds']:.4f}")
+                  f"[{r['seconds_low']:.4f}, {r['seconds_high']:.4f}] setup {r['setup_seconds']:.4f} cpu {r['cpu_seconds']:.4f}")
 
 
 if __name__ == "__main__":
