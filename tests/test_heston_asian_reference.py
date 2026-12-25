@@ -35,8 +35,8 @@ class HestonAsianReferenceTests(unittest.TestCase):
 
     def test_does_not_depend_on_the_settings(self):
         runs = [heston_asian_put_references(Heston(), MONTHLY, (80., 100., 120.), **settings) for settings in (
-            dict(half_range=2.5, frequency=800., variance_nodes=40),
-            dict(half_range=3.1, frequency=1000., variance_nodes=48, variance_max=1.))]
+            dict(half_range=2.5, frequency=200., variance_nodes=40),
+            dict(half_range=3.1, frequency=600., variance_nodes=48, variance_max=1.))]
         np.testing.assert_allclose(runs[0].prices, runs[1].prices, atol=2e-9)
         self.assertLess(runs[1].mass_error, 1e-11)
         self.assertLess(runs[1].forward_error, 1e-11)

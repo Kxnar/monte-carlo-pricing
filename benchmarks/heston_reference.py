@@ -29,16 +29,16 @@ FANG = dict(v0=.0175, kappa=1.5768, theta=.0398, xi=.5751, rho=-.5711)
 STRIKES = (80., 100., 120.)
 # model, fixings, strikes, base settings, one refinement of each setting
 CASES = {
-    "A": (Heston(), MONTHLY, STRIKES, dict(half_range=2.5, frequency=1000., variance_nodes=40),
-          (dict(frequency=1500.), dict(variance_nodes=56), dict(half_range=3.5))),
-    "B": (Heston(rate=0., **FANG), MONTHLY, STRIKES, dict(half_range=3., frequency=3000., variance_nodes=40),
-          (dict(frequency=4000.), dict(variance_nodes=56), dict(half_range=4.))),
+    "A": (Heston(), MONTHLY, STRIKES, dict(half_range=2.5, frequency=400., variance_nodes=40),
+          (dict(frequency=800.), dict(variance_nodes=56), dict(half_range=3.5))),
+    "B": (Heston(rate=0., **FANG), MONTHLY, STRIKES, dict(half_range=3., frequency=600., variance_nodes=40),
+          (dict(frequency=1200.), dict(variance_nodes=56), dict(half_range=4.))),
     "C": (Heston(rate=0., v0=.04, kappa=.5, theta=.04, xi=1., rho=-.9), MONTHLY, STRIKES,
-          dict(half_range=3., frequency=4000., variance_nodes=40, variance_max=8.),
-          (dict(frequency=6000.), dict(variance_nodes=56), dict(half_range=4.), dict(variance_max=16.))),
+          dict(half_range=3.5, frequency=1200., variance_nodes=56, variance_max=16.),
+          (dict(frequency=2400.), dict(variance_nodes=72), dict(half_range=5.), dict(variance_max=24.))),
     "D": (Heston(rate=.03, **FANG), DECADE, (60., 80., 100., 120., 140.),
-          dict(half_range=6., frequency=450., variance_nodes=40),
-          (dict(frequency=600.), dict(variance_nodes=52), dict(half_range=7.))),
+          dict(half_range=6., frequency=300., variance_nodes=40),
+          (dict(frequency=500.), dict(variance_nodes=56), dict(half_range=8.))),
 }
 # Calls for case D quoted in QuantLib's test suite from Zeng and Kwok (2013), Table 4.
 PUBLISHED_CALLS = (42.5990, 29.3698, 18.2360, 10.0565, 4.9609)
@@ -97,7 +97,7 @@ def main():
         start = perf_counter()
         result = heston_asian_put_references(model, times, strikes, **{**base, **change})
         runs.append(dict(changed=change, prices=result.prices, mass_error=result.mass_error,
-                         forward_error=result.forward_error, transform_tail=result.transform_tail,
+                         forward_error=result.forward_error,
                          settings=result.settings, seconds=perf_counter()-start))
         print(args.case, change, *(f"{p:.9f}" for p in result.prices), f"{runs[-1]['seconds']:.0f}s", flush=True)
     # The finest frequency is the best single run; the ladder gives its accuracy.
