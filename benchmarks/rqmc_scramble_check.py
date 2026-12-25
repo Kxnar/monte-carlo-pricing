@@ -9,21 +9,23 @@ this measures whether they also have the same RMSE.
 First check, exact answer known: for f(u) = u in one dimension, nested uniform scrambling of
 n = 2^m Sobol' points puts one independent uniform point in each interval of length 1/n, so the
 variance of the mean is 1 / (12 n^3). Second check: the Asian put, both scramblings side by side.
+Third: for the one-fixing put, how much of the exact nested variance comes from the cell u < 1/n.
 """
 import argparse
 from pathlib import Path
 
 import numpy as np
 
-from benchmarks.rqmc_study import REPOSITORY, ROOT_SEED, case_header, error_summary, payoff_means, save
+from benchmarks.rqmc_study import CASES, REPOSITORY, ROOT_SEED, case_header, error_summary, payoff_means, save
 from mcpricing.gbm import summary_from_brownian
 from mcpricing.qmc import brownian_matrix, norm_ppf, sobol_points, sobol_uint32
-from mcpricing.workbench import file_hash
+from mcpricing.workbench import _decode_asian, file_hash
 
 LINEAR_N, LINEAR_REPLICATES = (4, 16, 64, 256, 1024, 4096), 10_000
 ASIAN_N = {"monthly-K100": (64, 256, 1024), "stress-52": (64, 256), "one-fixing": (64, 1024, 4096)}
 ASIAN_CONSTRUCTIONS = ("increments", "pca")
 ASIAN_REPLICATES = 4000
+CELL_N = (64, 1024, 4096, 65536)
 
 
 def nested_uniform(n, dimension, rng):
@@ -56,6 +58,28 @@ def run_linear(rng):
     return {"replicates": LINEAR_REPLICATES, "cells": rows}
 
 
+def run_cells():
+    """One fixing, no simulation: the variance of the nested mean is sum_i Var(f | cell i) / n^2.
+
+    Each cell [i/n, (i+1)/n) is integrated by Gauss-Legendre after u = i/n + s^4 / n, which
+    smooths the unbounded slope of the normal quantile at 0.
+    """
+    model, contract = _decode_asian(CASES["one-fixing"])
+    nodes, weights = np.polynomial.legendre.leggauss(40)
+    s = (nodes + 1) / 2
+    w = weights / 2 * 4 * s**3
+    rows = []
+    for n in CELL_N:
+        u = (np.arange(n)[:, None] + s**4) / n
+        W = np.sqrt(contract.maturity) * norm_ppf(u).reshape(-1, 1)
+        payoff = contract.payoff(model, summary_from_brownian(model, contract.fixing_times, W).arithmetic)
+        payoff = payoff.reshape(n, -1)
+        variance = ((payoff - (payoff @ w)[:, None]) ** 2) @ w
+        rows.append({"n": n, "nested_sd": np.sqrt(variance.sum()) / n,
+                     "first_cell_share": variance[0] / variance.sum()})
+    return {"cells": rows}
+
+
 def run_asian(case_id, rng):
     model, contract, _, header = case_header(case_id)
     times = contract.fixing_times
@@ -84,7 +108,7 @@ def run_asian(case_id, rng):
 
 
 if __name__ == "__main__":
-    parts = ["linear", *ASIAN_N]
+    parts = ["linear", *ASIAN_N, "cells"]
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--parts", nargs="+", choices=parts, default=parts)
     parser.add_argument("--output", type=Path, default=REPOSITORY / "results" / "rqmc-v1")
@@ -93,4 +117,5 @@ if __name__ == "__main__":
         rng = np.random.default_rng(np.random.SeedSequence(ROOT_SEED, spawn_key=(4, parts.index(part))))
         save(args.output, f"scramble-{part}", lambda: {
             "script_sha256": file_hash(Path(__file__)),
-            **(run_linear(rng) if part == "linear" else run_asian(part, rng))})
+            **(run_linear(rng) if part == "linear" else run_cells() if part == "cells"
+               else run_asian(part, rng))})
