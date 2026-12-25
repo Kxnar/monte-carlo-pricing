@@ -1,6 +1,6 @@
 """Hash scrambling against true nested uniform (Owen) scrambling.
 
-    python -m benchmarks.rqmc_scramble_check [--output results/rqmc-v1]   # scramble-check.json
+    python -m benchmarks.rqmc_scramble_check [--parts ...]   # scramble-<part>.json
 
 mcpricing.qmc derives every digit flip from one 32-bit seed per dimension. Owen's variance
 theorems assume an independent random flip for each digit prefix. Both give unbiased estimates;
@@ -44,44 +44,53 @@ def nested_uniform(n, dimension, rng):
     return np.clip((scrambled + rng.random(top.shape)) / n, 2.0**-53, 1 - 2.0**-53)
 
 
-def run():
-    rng = np.random.default_rng(np.random.SeedSequence(ROOT_SEED, spawn_key=(4,)))
-    linear, asian = [], []
+def run_linear(rng):
+    rows = []
     for n in LINEAR_N:
         for name, draw in (("hash", lambda: sobol_points(n, 1, seed=rng)),
                            ("nested", lambda: nested_uniform(n, 1, rng))):
             means = np.array([draw().mean() for _ in range(LINEAR_REPLICATES)])
             scaled = (means - 0.5) ** 2 * 12 * n**3
-            linear.append({"n": n, "scramble": name, "variance_over_theory": scaled.mean(),
-                           "standard_error": scaled.std() / np.sqrt(LINEAR_REPLICATES)})
-    for case_id, sizes in ASIAN_N.items():
-        model, contract, _, header = case_header(case_id)
-        times = contract.fixing_times
-        for construction in ASIAN_CONSTRUCTIONS:
-            A = brownian_matrix(times, construction)
-            for n in sizes:
-                nested = np.empty((ASIAN_REPLICATES, 2))
-                for r in range(ASIAN_REPLICATES):
-                    paths = summary_from_brownian(model, times, norm_ppf(nested_uniform(n, len(times), rng)) @ A.T)
-                    nested[r] = (contract.payoff(model, paths.arithmetic).mean(),
-                                 contract.payoff(model, paths.geometric).mean())
-                hashed = payoff_means(construction, model, contract, n, ASIAN_REPLICATES, rng.integers(2**63))
-                for control, beta in (("none", 0.0), ("unit", 1.0)):
-                    h, e = (error_summary(means[:, 0] - header["reference"]
-                                          - beta * (means[:, 1] - header["geometric_mean"]))
-                            for means in (hashed, nested))
-                    ratio = h["rmse"] / e["rmse"]
-                    asian.append({"case": case_id, "construction": construction, "n": n, "control": control,
-                                  "hash_rmse": h["rmse"], "nested_rmse": e["rmse"], "ratio": ratio,
-                                  "ratio_standard_error": ratio * np.hypot(h["rmse_relative_se"],
-                                                                           e["rmse_relative_se"])})
-                    print(case_id, construction, n, control, f"{ratio:.3f} +- {asian[-1]['ratio_standard_error']:.3f}",
-                          flush=True)
-    return {"script_sha256": file_hash(Path(__file__)), "linear_replicates": LINEAR_REPLICATES,
-            "asian_replicates": ASIAN_REPLICATES, "linear": linear, "asian": asian}
+            rows.append({"n": n, "scramble": name, "variance_over_theory": scaled.mean(),
+                         "standard_error": scaled.std() / np.sqrt(LINEAR_REPLICATES)})
+    return {"replicates": LINEAR_REPLICATES, "cells": rows}
+
+
+def run_asian(case_id, rng):
+    model, contract, _, header = case_header(case_id)
+    times = contract.fixing_times
+    # With one fixing the control is the payoff itself and there is no error left to compare.
+    controls = {"none": 0.0} if len(times) == 1 else {"none": 0.0, "unit": 1.0}
+    rows = []
+    for construction in ASIAN_CONSTRUCTIONS:
+        A = brownian_matrix(times, construction)
+        for n in ASIAN_N[case_id]:
+            nested = np.empty((ASIAN_REPLICATES, 2))
+            for r in range(ASIAN_REPLICATES):
+                paths = summary_from_brownian(model, times, norm_ppf(nested_uniform(n, len(times), rng)) @ A.T)
+                nested[r] = (contract.payoff(model, paths.arithmetic).mean(),
+                             contract.payoff(model, paths.geometric).mean())
+            hashed = payoff_means(construction, model, contract, n, ASIAN_REPLICATES, int(rng.integers(2**63)))
+            for control, beta in controls.items():
+                h, e = (error_summary(means[:, 0] - header["reference"]
+                                      - beta * (means[:, 1] - header["geometric_mean"]))
+                        for means in (hashed, nested))
+                ratio = h["rmse"] / e["rmse"]
+                rows.append({"construction": construction, "n": n, "control": control,
+                             "hash_rmse": h["rmse"], "nested_rmse": e["rmse"], "ratio": ratio,
+                             "ratio_standard_error": ratio * np.hypot(h["rmse_relative_se"],
+                                                                      e["rmse_relative_se"])})
+    return {"replicates": ASIAN_REPLICATES, "cells": rows}
 
 
 if __name__ == "__main__":
+    parts = ["linear", *ASIAN_N]
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--parts", nargs="+", choices=parts, default=parts)
     parser.add_argument("--output", type=Path, default=REPOSITORY / "results" / "rqmc-v1")
-    save(parser.parse_args().output, "scramble-check", run)
+    args = parser.parse_args()
+    for part in args.parts:
+        rng = np.random.default_rng(np.random.SeedSequence(ROOT_SEED, spawn_key=(4, parts.index(part))))
+        save(args.output, f"scramble-{part}", lambda: {
+            "script_sha256": file_hash(Path(__file__)),
+            **(run_linear(rng) if part == "linear" else run_asian(part, rng))})
