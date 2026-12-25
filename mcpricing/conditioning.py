@@ -153,7 +153,7 @@ def heston_known_part(model, contract, *, tolerance=1e-9):
     return math.exp(-model.rate*contract.maturity)*integral
 
 
-def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-12):
+def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7):
     """E[(A - K)^+ 1{G < K}] given everything but the direction of log G, undiscounted.
 
     ``means`` and ``sds`` (fixings, paths) are the conditional moments of the
@@ -165,7 +165,8 @@ def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-12):
 
     where alpha holds the normals with their component along u removed. A >= G, so
     A reaches K at some x_A <= x_G, where G does. Newton's method on the convex
-    function log A(x) starts at x_G and falls towards x_A without passing it. The
+    function log A(x) starts at x_G and falls towards x_A without passing it. It takes
+    one more step once A / K - 1 < ``tolerance``, which leaves about its square. The
     integral over [x_A, x_G] uses six Gauss-Legendre nodes: the interval is short
     and the integrand analytic.
     """
