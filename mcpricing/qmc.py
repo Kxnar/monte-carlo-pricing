@@ -4,13 +4,17 @@ NumPy-only implementation using Joe-Kuo (2008) direction numbers up to 260
 dimensions and Laine-Karras (2011) / Burley (2020) hash-based nested uniform
 (Owen) scrambling.
 """
+from collections import deque
 from functools import lru_cache
 from importlib import resources
 import math
 import numpy as np
 
+from .gbm import validate_times
+
 MAX_SOBOL_DIM = 260
 SOBOL_BITS = 32
+CONSTRUCTIONS = ("increments", "bridge", "pca")
 
 # Precompute 16-bit reversal lookup table for fast vectorized 32-bit reversal.
 def _make_rev16():
@@ -256,3 +260,122 @@ def norm_ppf(p):
             res[far] = fn / fd
         out[tail] = np.where(qt < 0.0, -res, res)
     return out
+
+
+def brownian_matrix(fixing_times, construction="increments"):
+    """Linear map A of shape (m, m) such that W = Z @ A.T has exact covariance min(t_i, t_j).
+
+    Supported constructions for arbitrary strictly increasing positive fixing times:
+    - ``increments``: sequential forward increments (lower triangular Cholesky factor).
+    - ``bridge``: breadth-first Brownian bridge starting from the terminal fixing,
+      splitting each sub-interval at the fixing closest to its time midpoint.
+    - ``pca``: eigendecomposition of the covariance matrix Sigma_{ij} = min(t_i, t_j),
+      ordered by descending eigenvalue with canonical positive column sums.
+    """
+    times = validate_times(fixing_times)
+    m = len(times)
+    if construction not in CONSTRUCTIONS:
+        raise ValueError(f"Construction must be one of {CONSTRUCTIONS}, got {construction!r}.")
+    if construction == "increments":
+        dt = np.diff(times, prepend=0.0)
+        A = np.zeros((m, m), dtype=np.float64)
+        roots = np.sqrt(dt)
+        for i in range(m):
+            A[i, :i + 1] = roots[:i + 1]
+        return A
+    if construction == "bridge":
+        A = np.zeros((m, m), dtype=np.float64)
+        A[m - 1, 0] = math.sqrt(float(times[m - 1]))
+        if m == 1:
+            return A
+        queue = deque([(-1, m - 1)])
+        coord = 1
+        while queue:
+            left, right = queue.popleft()
+            if right - left <= 1:
+                continue
+            t_l = 0.0 if left == -1 else float(times[left])
+            t_r = float(times[right])
+            t_mid = 0.5 * (t_l + t_r)
+            # Pick the interior fixing closest to the time midpoint (tie-break to lower index).
+            candidates = np.arange(left + 1, right)
+            mid = int(candidates[int(np.argmin(np.abs(times[candidates] - t_mid)))])
+            t_m = float(times[mid])
+            span = t_r - t_l
+            w_l = (t_r - t_m) / span
+            w_r = (t_m - t_l) / span
+            row_l = 0.0 if left == -1 else A[left]
+            A[mid] = w_l * row_l + w_r * A[right]
+            A[mid, coord] = math.sqrt((t_m - t_l) * (t_r - t_m) / span)
+            coord += 1
+            if mid - left > 1:
+                queue.append((left, mid))
+            if right - mid > 1:
+                queue.append((mid, right))
+        return A
+    # Principal components: Sigma_{ij} = min(t_i, t_j).
+    sigma = np.minimum.outer(times, times)
+    eigvals, eigvecs = np.linalg.eigh(sigma)
+    order = np.argsort(eigvals)[::-1]
+    eigvals = np.maximum(eigvals[order], 0.0)
+    eigvecs = eigvecs[:, order]
+    # Canonical sign convention so principal components are deterministic across BLAS/LAPACK.
+    for j in range(m):
+        if eigvecs[:, j].sum() < 0.0:
+            eigvecs[:, j] = -eigvecs[:, j]
+    return eigvecs * np.sqrt(eigvals)
+
+
+def brownian_paths(u, fixing_times, construction="increments"):
+    """Map uniform draws ``u`` of shape (n, m) in (0, 1) to Brownian values at ``fixing_times``."""
+    times = validate_times(fixing_times)
+    u = np.asarray(u, dtype=np.float64)
+    if u.ndim != 2 or u.shape[1] != len(times):
+        raise ValueError("Uniform array must have shape (paths, fixings).")
+    A = brownian_matrix(times, construction=construction)
+    z = norm_ppf(u)
+    return z @ A.T
+
+
+def average_variance_shares(model, contract, construction, max_coords=3):
+    """Exact closed-form Sobol' variance shares of the arithmetic average A.
+
+    Under GBM, A = sum_i c_i exp(sigma W_i - 0.5 sigma^2 t_i) with
+    c_i = (S_0 / m) exp((r - q) t_i) and W_i = sum_j A_{ij} Z_j.
+    Because Z_j are independent standard normals, both the total variance and
+    the conditional variance Var(E[A | Z_S]) are exact:
+
+        Var(E[A | Z_S]) = sum_{i, l} c_i c_l (exp(sigma^2 V^S_{il}) - 1),
+
+    where V^S_{il} = sum_{j in S} A_{ij} A_{lj}.
+
+    Returns a dictionary containing:
+    - ``total_variance``: exact Var(A)
+    - ``cumulative``: exact closed Sobol' indices Var(E[A | Z_1..Z_k]) / Var(A)
+      for k = 1, ..., min(max_coords, m)
+    - ``first_order``: exact first-order Sobol' indices Var(E[A | Z_j]) / Var(A)
+      for j = 1, ..., min(max_coords, m)
+    """
+    times = np.asarray(contract.fixing_times, dtype=np.float64)
+    m = len(times)
+    A = brownian_matrix(times, construction=construction)
+    s2 = model.volatility ** 2
+    c = (model.spot / m) * np.exp((model.rate - model.dividend) * times)
+    weight = np.outer(c, c)
+    sigma = np.minimum.outer(times, times)
+    total_var = float(np.sum(weight * np.expm1(s2 * sigma)))
+    k_max = min(_validate_nonneg_int(max_coords, "max_coords", minimum=1), m)
+    cumulative = []
+    first_order = []
+    for k in range(1, k_max + 1):
+        v_cum = A[:, :k] @ A[:, :k].T
+        cumulative.append(float(np.sum(weight * np.expm1(s2 * v_cum))) / total_var)
+        v_single = np.outer(A[:, k - 1], A[:, k - 1])
+        first_order.append(float(np.sum(weight * np.expm1(s2 * v_single))) / total_var)
+    return {
+        "total_variance": total_var,
+        "cumulative": tuple(cumulative),
+        "first_order": tuple(first_order),
+        "definition": "exact closed Sobol' index Var(E[A | Z_1..Z_k]) / Var(A) and first-order index Var(E[A | Z_k]) / Var(A)",
+    }
+

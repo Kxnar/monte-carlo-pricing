@@ -3,8 +3,13 @@ import unittest
 import warnings
 import numpy as np
 
+from mcpricing.gbm import AsianPut, GBM, path_summaries, summary_from_brownian
 from mcpricing.qmc import (
+    CONSTRUCTIONS,
     MAX_SOBOL_DIM,
+    average_variance_shares,
+    brownian_matrix,
+    brownian_paths,
     norm_ppf,
     sobol_direction_numbers,
     sobol_points,
@@ -134,6 +139,76 @@ class SobolPointTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 norm_ppf(bad_p)
         self.assertEqual(sobol_uint32(4, 3).dtype, np.uint32)
+
+
+class PathConstructionTests(unittest.TestCase):
+    def test_exact_covariance_for_all_constructions(self):
+        schedules = [
+            (1.0,),
+            (0.1, 1.5),
+            (7 / 365, 31 / 365, 80 / 365, 121 / 365, 220 / 365, 1.0),
+            tuple(round(365 * i / 12) / 365 for i in range(1, 13)),
+            tuple(round(730 * i / 52) / 365 for i in range(1, 53)),
+        ]
+        for times in schedules:
+            expected = np.minimum.outer(times, times)
+            for construction in CONSTRUCTIONS:
+                with self.subTest(m=len(times), construction=construction):
+                    A = brownian_matrix(times, construction=construction)
+                    self.assertEqual(A.shape, (len(times), len(times)))
+                    np.testing.assert_allclose(A @ A.T, expected, rtol=1e-13, atol=1e-13)
+
+    def test_increments_matches_gbm_path_summaries(self):
+        model = GBM(100.0, 0.03, 0.01, 0.3)
+        times = (7 / 365, 31 / 365, 80 / 365, 121 / 365, 220 / 365, 1.0)
+        u = sobol_points(128, len(times), scramble=True, seed=99)
+        W = brownian_paths(u, times, construction="increments")
+        z = norm_ppf(u)
+        from_qmc = summary_from_brownian(model, times, W)
+        from_gbm = path_summaries(model, times, z)
+        for field in ("arithmetic", "geometric", "arithmetic_vega", "geometric_vega"):
+            np.testing.assert_allclose(getattr(from_qmc, field), getattr(from_gbm, field),
+                                       rtol=1e-13, atol=1e-12)
+
+    def test_variance_shares_exact_and_matches_pick_freeze(self):
+        model = GBM(100.0, 0.03, 0.0, 0.3)
+        times = (7 / 365, 31 / 365, 80 / 365, 121 / 365, 220 / 365, 1.0)
+        contract = AsianPut(105.0, times, times[-1])
+        shares = {}
+        for construction in CONSTRUCTIONS:
+            res = average_variance_shares(model, contract, construction, max_coords=len(times))
+            shares[construction] = res
+            self.assertAlmostEqual(res["cumulative"][-1], 1.0, places=12)
+            # Cumulative closed Sobol' indices are monotonically non-decreasing.
+            for a, b in zip(res["cumulative"], res["cumulative"][1:]):
+                self.assertLessEqual(a, b + 1e-12)
+        # On a multi-fixing schedule, PCA concentrates the most variance in coordinate 1,
+        # and Brownian bridge concentrates far more than increments.
+        self.assertGreater(shares["pca"]["cumulative"][0], shares["bridge"]["cumulative"][0])
+        self.assertGreater(shares["bridge"]["cumulative"][0], shares["increments"]["cumulative"][0])
+
+        # Independent pick-freeze MC cross-check for cumulative 2-coordinate Sobol' index under bridge.
+        rng = np.random.default_rng(12345)
+        n = 50000
+        A = brownian_matrix(times, "bridge")
+        z1 = rng.standard_normal((n, len(times)))
+        z2 = rng.standard_normal((n, len(times)))
+        z_mix = z2.copy()
+        z_mix[:, :2] = z1[:, :2]
+        a1 = summary_from_brownian(model, times, z1 @ A.T).arithmetic
+        a2 = summary_from_brownian(model, times, z_mix @ A.T).arithmetic
+        # Cov(A(z1), A(z_mix)) = Var(E[A | Z_1, Z_2])
+        mc_total = float(np.var(a1, ddof=1))
+        mc_cov = float(np.cov(a1, a2, ddof=1)[0, 1])
+        self.assertAlmostEqual(mc_total, shares["bridge"]["total_variance"],
+                               delta=0.03 * shares["bridge"]["total_variance"])
+        self.assertAlmostEqual(mc_cov / mc_total, shares["bridge"]["cumulative"][1], delta=0.015)
+
+    def test_invalid_construction_rejected(self):
+        with self.assertRaises(ValueError):
+            brownian_matrix((0.5, 1.0), construction="cholesky")
+        with self.assertRaises(ValueError):
+            brownian_paths(np.full((4, 3), 0.5), (0.5, 1.0), construction="increments")
 
 
 if __name__ == "__main__":
