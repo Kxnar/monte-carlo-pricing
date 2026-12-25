@@ -9,12 +9,14 @@ The error of a method at a budget is the root mean square over independent runs 
 (estimate - deterministic reference). Runs of all methods and budgets are taken in a
 random order fixed by a seed, so that slow drifts of the machine hit all alike.
 
-Methods as in split_study.py. ``recursion`` is the deterministic calculation at a
+Methods as in split_study.py. ``rqmc`` is smooth on Sobol' points
+(mcpricing.smooth_qmc): 8 scrambled point sets that share the budget, and under Heston
+the qe scheme in place of exact variances. ``recursion`` is the deterministic calculation at a
 ladder of settings, each finer than the last; its error is measured against the
 recorded reference, whose own accuracy is between 3e-12 and 3e-8.
 
-All methods run in NumPy on one thread. Heston uses exact variances at one step per
-month; the time-stepping bias this leaves is part of the measured error.
+All methods run in NumPy on one thread. Heston uses one variance step per month; the
+time-stepping bias this leaves is part of the measured error.
 Timings are only valid on a quiet machine.
 """
 import argparse
@@ -26,15 +28,18 @@ from time import perf_counter
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from split_study import BLOCK, METHODS, Problem
+from split_study import BLOCK, METHODS as SIMULATIONS, Problem
 from mcpricing.convolution import asian_put_reference
 from mcpricing.heston_asian_reference import heston_asian_put_references
+from mcpricing.smooth_qmc import price_asian_smooth_rqmc
 from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
 
 ROOT_SEED = 20261229
 PROBLEMS = {"monthly-K100": ("monthly-K100", 100.), "stress-52": ("stress-52", 100.), "B-100": ("B", 100.),
             "B-80": ("B", 80.), "C-100": ("C", 100.), "C-80": ("C", 80.)}
 BUDGETS = tuple(2**k for k in (10, 12, 14, 16, 18))
+METHODS = (*SIMULATIONS, "rqmc")
+POINT_SETS = 8
 RUNS = 32                                                                # of each method at each budget
 PILOT_BLOCKS = 4                                                         # 2^14 paths
 RECURSION_RUNS = 5
@@ -46,7 +51,13 @@ HESTON_LADDER = tuple(dict(frequency=f, variance_nodes=n, half_range=r)
 def estimate(name, method, budget, run):
     """(price, standard error, seconds before the evaluation paths, all seconds)."""
     case, strike = PROBLEMS[name]
-    rng = np.random.default_rng(stable_seed(ROOT_SEED, name, method, budget, run, "evaluation"))
+    seed = stable_seed(ROOT_SEED, name, method, budget, run, "evaluation")
+    if method == "rqmc":
+        problem = Problem(case, (strike,))
+        start = perf_counter()
+        result = price_asian_smooth_rqmc(problem.model, problem.contracts[0], budget//POINT_SETS, POINT_SETS, seed)
+        return result.price, result.standard_error, None, perf_counter()-start
+    rng = np.random.default_rng(seed)
     pilot = np.random.default_rng(stable_seed(ROOT_SEED, name, method, budget, run, "pilot"))
     start = perf_counter()
     problem = Problem(case, (strike,))

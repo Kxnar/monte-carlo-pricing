@@ -21,6 +21,7 @@ from split_study import CASES, METHODS
 
 LINES = {"plain": ("#666666", "o", "plain Monte Carlo"), "geometric": ("#257de0", "s", "geometric control"),
          "split": ("#f47230", "D", "split"), "smooth": ("#00b894", "^", "split, smoothed"),
+         "rqmc": ("#f47230", "D", "smoothed, Sobol' points"),
          "recursion": ("#6a4ce2", "v", "deterministic recursion")}
 TITLES = {"monthly-K100": "GBM, monthly, K = 100", "stress-52": "GBM, 52 fixings, K = 100",
           "B-100": "Heston B, K = 100", "B-80": "Heston B, K = 80",
@@ -76,7 +77,7 @@ def variance(folder):
 
 def frontier(folder):
     figure, axes = plt.subplots(2, 3, figsize=(10, 6.2), sharex=True, sharey=True)
-    shown = ("plain", "geometric", "smooth", "recursion")
+    shown = ("plain", "geometric", "smooth", "rqmc", "recursion")
     for axis, name in zip(axes.flat, PROBLEMS):
         rows = summarise(load(folder/f"frontier-{name}.json"))
         for method in shown:
