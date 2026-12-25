@@ -31,8 +31,7 @@ struct PrecomputedSchedule {
     size_t n_fixings = 0;
     std::vector<double> drift_dt;     // (r - q - 0.5 * sigma^2) * dt_j
     std::vector<double> vol_sqrt_dt;  // sigma * sqrt(dt_j)
-    std::vector<double> det_level;    // spot * exp((r - q - 0.5 * sigma^2) * t_j)
-    std::vector<double> log_drift_t;  // log(spot) + (r - q - 0.5 * sigma^2) * t_j
+    std::vector<double> det_level;    // exp((r - q - 0.5 * sigma^2) * t_j)
 };
 
 struct ChunkMoments1D {
@@ -93,6 +92,51 @@ inline void merge_2d(ChunkMoments2D& acc, const ChunkMoments2D& b) noexcept {
     acc.n = total;
 }
 
+inline ChunkMoments1D summarize_1d(const double* values, size_t n) noexcept {
+    ChunkMoments1D out;
+    out.n = static_cast<uint64_t>(n);
+    if (n == 0) return out;
+    double sum = 0.0;
+    for (size_t i = 0; i < n; ++i) sum += values[i];
+    const double mean = sum / static_cast<double>(n);
+    double m2 = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double d = values[i] - mean;
+        m2 += d * d;
+    }
+    out.mean = mean;
+    out.m2 = m2;
+    return out;
+}
+
+inline ChunkMoments2D summarize_2d(const double* xs, const double* ys, size_t n) noexcept {
+    ChunkMoments2D out;
+    out.n = static_cast<uint64_t>(n);
+    if (n == 0) return out;
+    double sx = 0.0;
+    double sy = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        sx += xs[i];
+        sy += ys[i];
+    }
+    const double inv_n = 1.0 / static_cast<double>(n);
+    const double mx = sx * inv_n;
+    const double my = sy * inv_n;
+    double m2_yy = 0.0;
+    double m2_xy = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double dx = xs[i] - mx;
+        const double dy = ys[i] - my;
+        m2_yy += dy * dy;
+        m2_xy += dx * dy;
+    }
+    out.mean_x = mx;
+    out.mean_y = my;
+    out.m2_yy = m2_yy;
+    out.m2_xy = m2_xy;
+    return out;
+}
+
 PrecomputedSchedule build_schedule(
     double spot, double rate, double dividend, double volatility,
     double strike, double maturity, const std::vector<double>& fixing_times);
@@ -101,6 +145,14 @@ bool cpu_supports_avx2_fma() noexcept;
 bool has_avx2_compiled() noexcept;
 Backend resolve_backend(Backend requested);
 const char* backend_name(Backend b) noexcept;
+
+#if defined(_MSC_VER)
+#define MCPRICING_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MCPRICING_NOINLINE __attribute__((noinline))
+#else
+#define MCPRICING_NOINLINE
+#endif
 
 // Scalar backend entry points.
 ChunkMoments1D run_price_chunk_scalar(
@@ -122,16 +174,8 @@ void inv_norm_cdf_array_scalar(const double* in_u, double* out_z, size_t n);
 double benchmark_stages_scalar(
     uint64_t n_paths, size_t n_fixings, uint64_t seed, int stage);
 
-#if defined(_MSC_VER)
-#define MCPRICING_NOINLINE __declspec(noinline)
-#elif defined(__GNUC__) || defined(__clang__)
-#define MCPRICING_NOINLINE __attribute__((noinline))
-#else
-#define MCPRICING_NOINLINE
-#endif
-
 #if defined(MCPRICING_HAS_AVX2_TU) && MCPRICING_HAS_AVX2_TU
-// AVX2+FMA backend entry points (compiled in separate translation unit).
+// AVX2+FMA backend entry points (compiled in a separate translation unit).
 MCPRICING_NOINLINE ChunkMoments1D run_price_chunk_avx2(
     const PrecomputedSchedule& sched, Method method,
     uint64_t obs_start, uint64_t obs_count,

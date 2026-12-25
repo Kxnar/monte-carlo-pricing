@@ -194,7 +194,7 @@ class NativeKernelTests(unittest.TestCase):
     def test_bitwise_identical_across_threads_and_chunk_invariance(self):
         n_paths = 10000
         fit1 = native.fit_control(self.model, self.monthly, pilot_paths=4096, seed=11, threads=1)
-        for threads in (2, 3, 6):
+        for threads in (2, 3, 4, 6):
             fit_t = native.fit_control(self.model, self.monthly, pilot_paths=4096, seed=11, threads=threads)
             self.assertEqual(fit_t, fit1)
 
@@ -203,7 +203,7 @@ class NativeKernelTests(unittest.TestCase):
             est1 = native.price_asian(
                 self.model, self.monthly, n_paths=n_paths, seed=22, method=method, control=ctrl, threads=1
             )
-            for threads in (2, 3, 6):
+            for threads in (2, 3, 4, 6):
                 est_t = native.price_asian(
                     self.model, self.monthly, n_paths=n_paths, seed=22, method=method, control=ctrl, threads=threads
                 )
