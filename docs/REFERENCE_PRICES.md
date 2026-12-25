@@ -60,7 +60,7 @@ The log of the geometric average is `Σ x(t_k) / m`. Working back from the last 
 
 $$\mathbb E[\min(G,K)]=\frac{\sqrt{S_0K}}{\pi}\int_0^\infty\operatorname{Re}\frac{e^{-iuk}\,\phi(u-\tfrac i2)}{u^2+\tfrac14}\,du,\qquad k=\log\frac K{S_0}.$$
 
-The nearest poles are at distance 1/2, so a step `h` costs `exp(-π/h)`.
+The integrand decays like `exp(-cu)` with `c` proportional to the variance, which can take thousands of points. Substituting `u = sinh(t)/2` makes the decay double exponential. The poles at `±i/2` move to `t = ±iπ/2`, so the integrand is still analytic in a strip around the real axis and the trapezoidal rule still converges exponentially: halving the step about squares the error. The step is halved until the price moves by less than 1e-9 of the spot. For cases A to C at the money that takes 74 to 153 points, and at strike 60 up to 2,313. Boyarchenko and Levendorskiĭ (2019) study this substitution, for the Heston model among others.
 
 **Checks.** European prices agree with QuantLib to 1e-9 in the tests. For the geometric Asian, QuantLib's engine stops its integral at 100 by default. In a case with little mean reversion and high volatility of variance (Andersen's case I, twelve fixings) that is worth 0.016 on a price of 3.50. With the limit at 400 the two agree to 1e-5.
 
@@ -94,5 +94,6 @@ Choosing `γ² = κ² + 2ξ²c` cancels `I` exactly. This `γ` equals the `d` of
 - A. Černý and I. Kyriakou (2011), [An improved convolution algorithm for discretely sampled Asian options](https://openaccess.city.ac.uk/id/eprint/12180/), *Quantitative Finance* 11(3).
 - B. Kim and I.-S. Wee (2014), Pricing of geometric Asian options under Heston's stochastic volatility model, *Quantitative Finance* 14(10).
 - M. Broadie and Ö. Kaya (2006), Exact simulation of stochastic volatility and other affine jump diffusion processes, *Operations Research* 54(2).
+- S. Boyarchenko and S. Levendorskiĭ (2019), [SINH-acceleration: efficient evaluation of probability distributions, option pricing, and Monte-Carlo simulations](https://arxiv.org/abs/1808.05295), *International Journal of Theoretical and Applied Finance* 22(3).
 - A. Lewis (2001), A simple option formula for general jump-diffusion and other exponential Lévy processes.
 - L. Andersen (2008), Simple and efficient simulation of the Heston stochastic volatility model, *Journal of Computational Finance* 11(3).

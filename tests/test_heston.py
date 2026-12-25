@@ -4,7 +4,7 @@ import numpy as np
 
 from mcpricing.asian import geometric_put
 from mcpricing.gbm import GBM, AsianPut
-from mcpricing.heston import Heston, _riccati, heston_geometric_put, log_geometric_transform
+from mcpricing.heston import Heston, _riccati, half_line, heston_geometric_put, log_geometric_transform
 
 MONTHLY = [round(365*i/12) for i in range(1, 13)]
 MODELS = {
@@ -114,9 +114,20 @@ class HestonTransformTests(unittest.TestCase):
     def test_delta_and_refinement(self):
         model, asian = MODELS["Fang and Oosterlee"], contract(100., MONTHLY)
         result = heston_geometric_put(model, asian)
-        self.assertLess(result.refinement, 1e-12)
+        self.assertLess(result.refinement, 1e-7)
+        self.assertAlmostEqual(result.price, heston_geometric_put(model, asian, tolerance=1e-14).price, delta=1e-12)
         bumped = [heston_geometric_put(Heston(**{**model.__dict__, "spot": s}), asian).price for s in (100.001, 99.999)]
         self.assertAlmostEqual(result.delta, (bumped[0]-bumped[1])/.002, delta=1e-8)
+
+    def test_half_line(self):
+        f = lambda u: np.stack((2/(np.exp(3*np.minimum(u, 200))+np.exp(-3*u))+0j,       # 1 / cosh(3 u)
+                                np.exp(2j*u-u*u/2)))
+        values, _, points = half_line(f, 1e-8)
+        self.assertAlmostEqual(values[0], math.pi/6, delta=1e-13)
+        self.assertAlmostEqual(values[1], math.sqrt(math.pi/2)*math.exp(-2), delta=1e-13)
+        self.assertLess(points, 600)
+        with self.assertRaises(ArithmeticError):
+            half_line(lambda u: np.ones((1, len(u))), 1e-8)
 
     def test_rejects_bad_parameters(self):
         for bad in (dict(xi=0.), dict(rho=1.), dict(v0=-.1), dict(kappa=float("nan"))):

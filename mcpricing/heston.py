@@ -55,7 +55,7 @@ class Heston:
 class TransformPrice:
     price: float
     delta: float
-    refinement: float     # change in price when the step is halved and the range extended
+    refinement: float     # change in the price when the step was last halved
     evaluations: int
 
 
@@ -99,45 +99,54 @@ def log_geometric_transform(model, fixing_times, z):
     return np.exp(A+D*model.v0)
 
 
-def _invert(model, contract, h, tail):
-    """E[min(G, K)] by the trapezoidal rule on Lewis's integral.
+def half_line(f, tolerance, scale=0.5):
+    """Integral over u > 0 of the real part of each row of f(u), an even function of u.
 
-    E[min(G, K)] = sqrt(S_0 K) / pi
-                   * integral_0^inf Re[exp(-i u k) phi(u - i/2)] / (u^2 + 1/4) du,
-
-    with k = log(K / S_0) and phi(w) = E[(G / S_0)^(i w)]. The integrand is
-    analytic in a strip of half-width 1/2, so the error falls like exp(-pi / h).
+    Substituting u = scale sinh(t) turns exponential decay in u into double exponential
+    decay in t, so a few dozen points cover the range that would take thousands in u.
+    The integrand stays analytic in a strip around the real t axis, where the
+    trapezoidal rule errs by exp(-c / step): halving the step about squares the error.
+    Halving stops when no row moves by more than ``tolerance``; what is then left is of
+    the order of its square. Returns the integrals, the last move and the number of points.
     """
-    k = math.log(contract.strike/model.spot)
-    front = math.sqrt(model.spot*contract.strike)/math.pi
-    total = slope = 0.0
-    block, start, peak = 512, 0, 0.0
-    while True:
-        u = h*np.arange(start, start+block)
-        phi = log_geometric_transform(model, contract.fixing_times, 0.5+1j*u)
-        values = np.exp(-1j*u*k)*phi/(u*u+0.25)
-        weights = np.full(block, h)
-        if start == 0:
-            weights[0] = 0.5*h
-        total += float(np.dot(weights, values.real))
-        # d/dS_0 of S_0^(1/2 + iu), at fixed strike.
-        slope += float(np.dot(weights, ((0.5+1j*u)*values).real))
-        size = np.abs(values)*np.maximum(1, u)
-        peak = max(peak, float(size.max()))
-        start += block
-        if size[-32:].max() < tail*peak:
-            return front*total, front*slope/model.spot, start
-        if start > 2**20:
-            raise ArithmeticError("The Fourier integral did not decay; the maturity may be too short.")
+    terms = lambda t: (f(scale*np.sinh(t))*(scale*np.cosh(t))).real
+    step, values = 1.0, terms(np.arange(18.0))              # sinh(17) = 1.2e7
+    size = np.abs(values)
+    end = int(np.nonzero(np.any(size > 1e-18*size.max(axis=1, keepdims=True), axis=0))[0][-1])+1
+    if end > 17:
+        raise ArithmeticError("The Fourier integral does not decay; the maturity may be too short.")
+    total, points = values.sum(axis=1)-0.5*values[:, 0], 18
+    while points < 2**15:
+        step /= 2
+        t = np.arange(step, end, 2*step)
+        finer = total+terms(t).sum(axis=1)
+        moved = float(np.abs(step*finer-2*step*total).max())
+        total, points = finer, points+len(t)
+        if step <= 0.25 and moved <= tolerance:
+            return step*total, moved, points
+    raise ArithmeticError("The Fourier integral did not converge.")
 
 
-def heston_geometric_put(model, contract, *, h=0.08, tail=1e-16):
+def heston_geometric_put(model, contract, *, tolerance=1e-9):
     """Discounted put on the discretely monitored geometric average.
 
     ``contract`` is a gbm.AsianPut. A contract with one fixing is a European put.
+    With k = log(K / S_0) and phi(w) = E[(G / S_0)^(i w)], Lewis's integral gives
+
+    E[min(G, K)] = sqrt(S_0 K) / pi
+                   * integral_0^inf Re[exp(-i u k) phi(u - i/2)] / (u^2 + 1/4) du.
+
+    ``tolerance`` is relative to the spot; see half_line.
     """
+    k = math.log(contract.strike/model.spot)
+    front = math.sqrt(model.spot*contract.strike)/math.pi
+
+    def integrand(u):
+        z = 0.5+1j*u
+        values = front*np.exp(-1j*u*k)*log_geometric_transform(model, contract.fixing_times, z)/(u*u+0.25)
+        return np.stack((values, z*values))                 # the second is S_0 d/dS_0, strike fixed
+
+    (capped, slope), moved, points = half_line(integrand, tolerance*model.spot)
     discount = math.exp(-model.rate*contract.maturity)
-    capped, slope, _ = _invert(model, contract, h, tail)
-    finer, finer_slope, count = _invert(model, contract, 0.5*h, 0.01*tail)
-    return TransformPrice(discount*(contract.strike-finer), -discount*finer_slope,
-                          discount*abs(finer-capped), count)
+    return TransformPrice(discount*(contract.strike-float(capped)), -discount*float(slope)/model.spot,
+                          discount*moved, points)
