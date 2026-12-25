@@ -1,6 +1,6 @@
 """How much noise is left after splitting off the exactly known part of an Asian put?
 
-    python benchmarks/split_study.py variance --output DIR      (also: law, bias, coverage)
+    python benchmarks/split_study.py variance --output DIR      (also: law, band, bias, coverage)
     python benchmarks/split_study.py table --output DIR         (Markdown tables of what is there)
 
 Contracts: the five GBM cases of the workbench with more than one fixing, and the
@@ -17,6 +17,7 @@ stream; split and smooth have none. One observation is one path. Stages:
 
     law        GBM at the money: gains of control, split and smooth against their predictions
     variance   variance per path and its shape, one variance step per month
+    band       share of paths on which the remainder of split is not zero
     bias       smooth at 1, 2 and 4 steps per month on common noise, against the reference
     coverage   95% normal intervals of split and smooth at small sample sizes
 
@@ -177,6 +178,19 @@ def variance(case):
                 reduction=ratios, reduction_error=error, kurtosis=kurtosis, group_powers=powers)
 
 
+def band(case):
+    problem = Problem(case)
+    rng, blocks = problem.rng("band"), GROUPS*BLOCKS_PER_GROUP[case]
+    hits = np.zeros(len(problem.strikes))
+    for _ in range(blocks):
+        means, sds, normals = problem.draw(BLOCK, rng)
+        a, g = problem.averages(means[0], sds[0], normals)
+        hits += [np.count_nonzero((g < k) & (k < a)) for k in problem.strikes]
+    share = hits/(blocks*BLOCK)
+    return dict(strikes=problem.strikes, paths=blocks*BLOCK, share=share,
+                standard_error=np.sqrt(share*(1-share)/(blocks*BLOCK)))
+
+
 def bias(case):
     problem, record = Problem(case), {}
     if not problem.heston:
@@ -306,7 +320,7 @@ def table(folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stage", choices=("law", "variance", "bias", "coverage", "table"))
+    parser.add_argument("stage", choices=("law", "variance", "band", "bias", "coverage", "table"))
     parser.add_argument("--cases", nargs="+", choices=CASES, default=list(CASES))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
