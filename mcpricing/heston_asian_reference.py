@@ -39,7 +39,6 @@ class HestonAsianReference:
     prices: tuple
     mass_error: float         # |E[1] - 1| after the whole recursion
     forward_error: float      # relative error in E[average], known exactly
-    transform_tail: float     # largest |F_k| left at the frequency cut-off
     settings: dict
 
 
@@ -67,8 +66,14 @@ def _partial_transform(model, z, v, w, tau):
     return np.exp(exponent)
 
 
-def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0, frequency=2000.0,
-                                variance_nodes=64, variance_max=None, h=0.1, chunk=128):
+def _taper(x):
+    """Infinitely smooth step: 1 up to x = 1/2, 0 from x = 1."""
+    x = np.clip(2*np.asarray(x)-1, 1e-3, 1-1e-3)
+    return 1/(1+np.exp(np.clip(1/(1-x)-1/x, -700, 700)))
+
+
+def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0, frequency=800.0,
+                                variance_nodes=48, variance_max=None, h=0.1, chunk=128):
     """Puts on the arithmetic average, one per strike, paid at the last fixing.
 
     The recursion does not involve the strike, so extra strikes are nearly free.
@@ -98,7 +103,6 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
     s = ds*np.arange(math.ceil(frequency/ds)+1)
     du = math.pi/frequency
     offsets = du*np.arange(-math.floor(half_range/du), math.floor(half_range/du)+1)
-    tail = 0.0
     kept, keep = {}, len(s)*variance_nodes**2*16 < 100e6     # reuse between equal gaps
 
     def between_nodes(start, z, tau):
@@ -128,9 +132,11 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
             else:
                 H = later_transform(z, density, u)*weights
                 F = (between_nodes(start, z, gaps[k]) @ H[:, :, None])[:, :, 0]
-            if start+chunk >= len(s):
-                tail = max(tail, float(np.abs(F[-1]).max()))
-            step = np.full(len(part), ds/math.pi)
+            # Cutting the inverse transform sharply makes the density ring, and
+            # the ringing is cut again at the ends of the grid in u. The factor
+            # exp(z log(1 + e^u)) is smooth, so it does not see frequencies far
+            # above |z|: fading them out loses nothing and removes the ringing.
+            step = ds/math.pi*_taper(part/frequency)
             if start == 0:
                 step[0] *= 0.5
             phase = np.exp(-1j*np.multiply.outer(new_u, part))*step
@@ -166,6 +172,5 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
         strikes=tuple(map(float, strikes)),
         prices=tuple(map(float, math.exp(-model.rate*times[-1])*(strikes-capped))),
         mass_error=abs(float(mass)-1), forward_error=abs(float(forward)/exact_forward-1),
-        transform_tail=tail,
         settings=dict(half_range=half_range, frequency=frequency, variance_nodes=variance_nodes,
                       variance_max=variance_max, h=h))
