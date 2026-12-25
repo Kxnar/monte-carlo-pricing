@@ -1,6 +1,7 @@
 """How much noise is left after splitting off the exactly known part of an Asian put?
 
     python benchmarks/split_study.py variance --output DIR      (also: law, bias, coverage)
+    python benchmarks/split_study.py table --output DIR         (Markdown tables of what is there)
 
 Contracts: the five GBM cases of the workbench with more than one fixing, and the
 Heston cases A to D of heston_reference.py at every strike. Methods:
@@ -249,12 +250,53 @@ def law():
                 slopes=dict(predicted=np.polyfit(size, predicted, 1)[0], simulated=np.polyfit(size, simulated, 1)[0]))
 
 
+def table(folder):
+    load = lambda stage, case: json.loads((folder/f"{stage}-{case}.json").read_text(encoding="utf-8"))
+    def head(*names):
+        print("\n| "+" | ".join(names)+" |\n|"+"---|"*2+"---:|"*(len(names)-2))
+    def number(x, e):
+        """x to the digits its standard error supports, at least two."""
+        digits = max(2, 1+math.floor(math.log10(x))-math.floor(math.log10(e))) if e else 4
+        return f"{float(f'{x:.{digits}g}'):,.0f}" if x >= 99.5 else f"{x:.{digits}g}"
+
+    print("Variance of plain Monte Carlo divided by variance of each method (jackknife standard error)")
+    head("Case", "K", *METHODS[1:], "kurtosis of smooth")
+    for case in CASES:
+        r = load("variance", case)
+        for k, strike in enumerate(r["strikes"]):
+            print(f"| {case} | {strike:.0f} | "+" | ".join(f"{number(x, e)} ({e:.2g})" for x, e in
+                  zip(r["reduction"][k][1:], r["reduction_error"][k][1:]))+f" | {r['kurtosis'][k][4]:,.0f} |")
+    zs = np.array([z for case in CASES for row in load("variance", case)["z"] for z in row])
+    print(f"\n(mean - reference) / standard error: {len(zs)} values, largest {abs(zs).max():.2f}, "
+          f"{np.sum(abs(zs) > 1.96)} beyond 1.96")
+
+    print("\nBias of smooth at 1 step per fixing interval: difference from the reference (standard error)")
+    head("Case", "K", *SCHEMES)
+    for case in HESTON:
+        r = load("bias", case)
+        for k, strike in enumerate(r["strikes"]):
+            cells = [(s["difference"][k][-1], s["standard_error"][k][-1]) for s in (r["schemes"][x] for x in SCHEMES)]
+            print(f"| {case} | {strike:.0f} | "+" | ".join(f"{d:.1e} ({e:.1e})" for d, e in cells)+" |")
+
+    print("\nCoverage of nominal 95% intervals, in percent, by number of paths")
+    sizes = SAMPLE_SIZES["A"]
+    head("Case", "K", *(f"{m} {n}" for m in METHODS[3:] for n in sizes))
+    for case in CASES:
+        r = load("coverage", case)
+        for k, strike in enumerate(r["strikes"]):
+            cells = [f"{100*c:.1f}" if n in r["sample_sizes"] else "" for m in r["coverage"][k]
+                     for n, c in zip(sizes, m+[0]*(len(sizes)-len(m)))]
+            print(f"| {case} | {strike:.0f} | "+" | ".join(cells)+" |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stage", choices=("law", "variance", "bias", "coverage"))
+    parser.add_argument("stage", choices=("law", "variance", "bias", "coverage", "table"))
     parser.add_argument("--cases", nargs="+", choices=CASES, default=list(CASES))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.stage == "table":
+        return table(args.output)
     for case in args.cases if args.stage != "law" else ["gbm"]:
         path = args.output/f"{args.stage}-{case}.json"
         if path.exists():

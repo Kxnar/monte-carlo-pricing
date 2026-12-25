@@ -48,6 +48,7 @@ def law(folder):
         axis.annotate(f"{name}, power {power}", (x[1], simulated[1]), (9, 6), textcoords="offset points",
                       fontsize=8.5, color="#191919")
     axis.set_title("Variance reduction against plain Monte Carlo, at the money, GBM", loc="left", fontsize=10)
+    axis.minorticks_off()
     axis.set_xlabel("volatility² × maturity")
     axis.set_ylabel("times less variance per path")
     finish(figure, [Line2D([], [], color="#666666", lw=2, label="predicted, nothing fitted"),
@@ -67,6 +68,7 @@ def variance(folder):
                       markeredgecolor="white", markeredgewidth=1.2)
     axis.set_yticks(y, [name for name, _ in rows])
     axis.grid(axis="y", visible=False)
+    axis.minorticks_off()
     axis.set_title("How many times less variance per path than plain Monte Carlo", loc="left", fontsize=10)
     axis.set_xlabel("variance reduction (cost per path not included)")
     finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")], folder/"variance.svg")
