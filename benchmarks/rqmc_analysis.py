@@ -1,0 +1,216 @@
+"""Tables and plots from the output of benchmarks.rqmc_study.
+
+    python -m benchmarks.rqmc_analysis results/rqmc-v1
+
+Reads accuracy-*.json, coverage-*.json and, if present, timings.json; writes summary.json,
+summary.md, rmse-vs-n.svg and rmse-vs-seconds.svg into the same folder. No simulation here.
+
+RMSE is that of one observation (one randomisation, or n independent paths) about the
+deterministic reference. An estimate that averages R observations has RMSE / sqrt(R).
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+BOOTSTRAPS = 4000
+BOOTSTRAP_SEED = 20261226
+SLOPE_N_MIN = 1024          # slopes are fitted on n >= 1024, away from the small-n regime
+ROUNDING = 1e-10            # an RMSE below this is floating-point rounding, not sampling error
+SOURCES = ("mc", "increments", "bridge", "pca")
+LABELS = {"mc": "Monte Carlo", "increments": "RQMC increments", "bridge": "RQMC bridge", "pca": "RQMC PCA"}
+PLOT_CASES = ("monthly-K100", "stress-52")
+COLOURS = ("#257de0", "#f47230", "#00b894", "#f2a600")  # one per source, fixed order; markers differ too
+
+
+def load(folder, part):
+    files = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob(f"{part}-*.json"))]
+    return {f["case"]["case_id"]: f for f in files}
+
+
+def wilson(hits, n, z=1.959963984540054):
+    p, scale = hits / n, 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / scale
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / scale
+    return centre - half, centre + half
+
+
+def errors_of(record, cell, control):
+    """Error of each observation under one frozen coefficient."""
+    betas = record["pilot"]["coefficients"]
+    beta = {"none": 0.0, "mc_pilot": betas["mc"], "unit": 1.0,
+            "rqmc_pilot": betas[cell["source"]]}[control]
+    return (np.array(cell["arithmetic"]) - record["reference"]
+            - beta * (np.array(cell["geometric"]) - record["geometric_mean"]))
+
+
+def rmse_table(record, rng):
+    """RMSE per n and log-log slope, each with a 95% percentile bootstrap interval.
+
+    Observations are resampled within each n. The cells at different n are independent runs, so
+    the slope interval comes from refitting the line to independently resampled RMSEs.
+    """
+    rows = []
+    for source in SOURCES:
+        cells = sorted((c for c in record["cells"] if c["source"] == source), key=lambda c: c["n"])
+        n = np.array([c["n"] for c in cells])
+        for control in ("none", "mc_pilot"):
+            squares = np.array([errors_of(record, c, control) ** 2 for c in cells])
+            rmse = np.sqrt(squares.mean(axis=1))
+            row = {"source": source, "control": control, "n": n.tolist(), "rmse": rmse.tolist()}
+            if rmse.max() < ROUNDING:
+                rows.append({**row, "note": "control is exact, error is rounding"})
+                continue
+            picks = rng.integers(0, squares.shape[1], (BOOTSTRAPS, *squares.shape))
+            boot = np.sqrt(np.take_along_axis(squares[None], picks, axis=2).mean(axis=2))
+            row["rmse_interval"] = np.quantile(boot, (0.025, 0.975), axis=0).T.tolist()
+            fit = n >= SLOPE_N_MIN
+            if fit.sum() >= 3:
+                x = np.log(n[fit]) - np.log(n[fit]).mean()
+                slope = lambda y: np.log(y[..., fit]) @ x / (x @ x)
+                row["slope"] = float(slope(rmse))
+                row["slope_interval"] = np.quantile(slope(boot), (0.025, 0.975)).tolist()
+            rows.append(row)
+    return rows
+
+
+def coverage_table(record):
+    rows = []
+    for cell in record["cells"]:
+        row = {k: cell[k] for k in ("source", "n", "control", "coefficient", "rmse", "rmse_relative_se",
+                                    "bias", "sd", "skewness", "excess_kurtosis")}
+        row["bias_z"] = cell["bias"] / cell["sd"] * math.sqrt(record["replicates"]) if cell["sd"] else None
+        if cell["rmse"] < ROUNDING:
+            row["note"] = "control is exact, error is rounding"
+        else:
+            row["coverage"] = []
+            for i in cell["intervals"]:
+                hits = i["intervals"] - i["too_low"] - i["too_high"]
+                row["coverage"].append({"randomisations": i["randomisations"], "intervals": i["intervals"],
+                                        "covered": hits / i["intervals"],
+                                        "wilson": wilson(hits, i["intervals"]),
+                                        "too_low": i["too_low"], "too_high": i["too_high"]})
+        rows.append(row)
+    return rows
+
+
+def best_coefficients(record):
+    """In-sample best beta and its RMSE from the 32,000 coverage observations (a bound, not a method)."""
+    rows = []
+    for cell in record["payoff_covariance"]:
+        (va, cov), (_, vg) = cell["covariance"]
+        beta = cov / vg if vg else 0.0
+        rows.append({"source": cell["source"], "n": cell["n"], "beta": beta,
+                     "sd": math.sqrt(max(va - beta * cov, 0.0))})
+    return rows
+
+
+def timing_table(record):
+    return [{"case": c["case_id"], "n": c["n"], "method": c["method"],
+             "median": float(np.median(c["seconds"])),
+             "quartiles": np.quantile(c["seconds"], (0.25, 0.75)).tolist()} for c in record["cells"]]
+
+
+def markdown(summary):
+    lines = ["# RQMC tables", "", "Generated by benchmarks/rqmc_analysis.py; see FINDINGS.md for the reading.", ""]
+    for case, rows in summary["accuracy"].items():
+        lines += [f"## {case}: RMSE of one observation", "",
+                  "| method | control | " + " | ".join(f"n={n}" for n in rows[0]["n"]) + f" | slope (n>={SLOPE_N_MIN}) |",
+                  "|---|---|" + "---|" * (len(rows[0]["n"]) + 1)]
+        for r in rows:
+            slope = r.get("note", "")
+            if "slope" in r:
+                slope = f"{r['slope']:.2f} [{r['slope_interval'][0]:.2f}, {r['slope_interval'][1]:.2f}]"
+            lines.append(f"| {LABELS[r['source']]} | {r['control']} | "
+                         + " | ".join(f"{v:.2e}" for v in r["rmse"]) + f" | {slope} |")
+        lines.append("")
+    for case, rows in summary["coverage"].items():
+        lines += [f"## {case}: coverage of the nominal 95% interval, and choice of coefficient", "",
+                  "| method | n | control | beta | RMSE | bias z | skewness | R=8 | R=16 | R=32 |",
+                  "|---|---|---|---|---|---|---|---|---|---|"]
+        for r in rows:
+            head = (f"| {LABELS[r['source']]} | {r['n']} | {r['control']} | {r['coefficient']:.4f} "
+                    f"| {r['rmse']:.3e} | ")
+            if "note" in r:
+                lines.append(head + f"{r['note']} | | | | |")
+                continue
+            lines.append(head + f"{r['bias_z']:.1f} | {r['skewness']:.1f} | " + " | ".join(
+                f"{100 * c['covered']:.1f} [{100 * c['wilson'][0]:.1f}, {100 * c['wilson'][1]:.1f}]"
+                for c in r["coverage"]) + " |")
+        lines.append("")
+    if summary["timings"]:
+        lines += ["## Seconds per estimate (32 observations), median [quartiles]", "",
+                  "| case | method | n | seconds |", "|---|---|---|---|"]
+        for t in summary["timings"]:
+            lines.append(f"| {t['case']} | {t['method']} | {t['n']} | {t['median']:.4f} "
+                         f"[{t['quartiles'][0]:.4f}, {t['quartiles'][1]:.4f}] |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def plot(summary, path, x_of, x_label):
+    """Two cases side by side, without (top) and with (bottom) the geometric control."""
+    import matplotlib
+    matplotlib.use("svg")
+    import matplotlib.pyplot as plt
+    plt.rcParams.update({"svg.hashsalt": "rqmc-v1", "font.size": 9, "axes.edgecolor": "#898781",
+                         "text.color": "#0b0b0b", "axes.labelcolor": "#52514e",
+                         "xtick.color": "#52514e", "ytick.color": "#52514e"})
+    colours = dict(zip(SOURCES, COLOURS))
+    markers = dict(zip(SOURCES, "osD^"))
+    figure, axes = plt.subplots(2, 2, figsize=(9, 7), sharex="col", sharey="col", layout="constrained")
+    for column, case in enumerate(PLOT_CASES):
+        for r in summary["accuracy"][case]:
+            axis = axes[int(r["control"] != "none"), column]
+            # Error and cost of the full estimate: the mean of 32 observations.
+            points = [(x_of(case, r, n), v / math.sqrt(32), lo / math.sqrt(32), hi / math.sqrt(32))
+                      for n, v, (lo, hi) in zip(r["n"], r["rmse"], r["rmse_interval"])]
+            x, y, low, high = np.array([p for p in points if p[0] is not None]).T
+            axis.errorbar(x, y, (y - low, high - y), color=colours[r["source"]], marker=markers[r["source"]],
+                          markersize=5, linewidth=1.8, elinewidth=1, label=LABELS[r["source"]])
+        axes[0, column].set_title(f"{case}, no control", loc="left")
+        axes[1, column].set_title(f"{case}, geometric control", loc="left")
+        axes[1, column].set_xlabel(x_label)
+    for axis in axes.flat:
+        axis.set(xscale="log", yscale="log")
+        axis.grid(color="#e1e0d9", linewidth=0.6)
+        axis.spines[["top", "right"]].set_visible(False)
+    for axis in axes[:, 0]:
+        axis.set_ylabel("RMSE of the 32-observation estimate")
+    figure.legend(*axes[0, 0].get_legend_handles_labels(), loc="outside upper center", ncols=4, frameon=False)
+    figure.savefig(path, metadata={"Date": None})
+    plt.close(figure)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("folder", type=Path)
+    folder = parser.parse_args().folder
+    accuracy, coverage = load(folder, "accuracy"), load(folder, "coverage")
+    timing_file = folder / "timings.json"
+    timings = timing_table(json.loads(timing_file.read_text(encoding="utf-8"))) if timing_file.exists() else []
+    hashes = {json.dumps(r["provenance"]["source_sha256"]) for r in (*accuracy.values(), *coverage.values())}
+    if len(hashes) > 1:
+        print("warning: accuracy and coverage files come from different source versions")
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    summary = {"slope_n_min": SLOPE_N_MIN, "bootstraps": BOOTSTRAPS,
+               "accuracy": {case: rmse_table(r, rng) for case, r in accuracy.items()},
+               "coverage": {case: coverage_table(r) for case, r in coverage.items()},
+               "best_coefficients": {case: best_coefficients(r) for case, r in coverage.items()},
+               "timings": timings}
+    (folder / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
+    (folder / "summary.md").write_text(markdown(summary), encoding="utf-8", newline="\n")
+    if all(case in accuracy for case in PLOT_CASES):
+        plot(summary, folder / "rmse-vs-n.svg", lambda case, r, n: n, "points per observation, n")
+        if timings:
+            seconds = {(t["case"], t["method"], t["n"]): t["median"] for t in timings}
+            suffix = {"none": "", "mc_pilot": "+control"}
+            plot(summary, folder / "rmse-vs-seconds.svg",
+                 lambda case, r, n: seconds.get((case, r["source"] + suffix[r["control"]], n)),
+                 "seconds per estimate (pilot excluded)")
+
+
+if __name__ == "__main__":
+    main()
