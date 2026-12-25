@@ -8,7 +8,8 @@ each step size and the variances; the cheapest plan with |bias| + one standard e
 <= target / sqrt(2) is frozen and then run on fresh streams. Coefficients of the
 controls come from a third stream and are the same on all levels.
 
-Quantity: the put on the arithmetic average in continuous time. Each estimate is
+Quantity: the discretely monitored arithmetic Asian put under the exact Heston
+dynamics, that is, with no time-stepping error in the variance. Each estimate is
 unbiased for its finest grid only. One observation is one (coupled) path. Cost is
 counted in variance steps, production only; the pilot's own cost is stored beside it.
 No reference price is read here: files hold estimates, errors are computed later.

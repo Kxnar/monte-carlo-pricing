@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from heston_bias_report import REFERENCES, linear
+from heston_bias_report import linear, references
 from heston_study import CONTROLS, LEVELS, METHODS
 from mcpricing.heston_paths import steps_per_path
 from mcpricing.mlmc import LevelStatistics, make_plan
@@ -40,7 +40,7 @@ def summary(study):
     for path in sorted(study.glob("runs-?.json")):
         record = load(path)
         case, timing = record["case"], study/f"timing-{path.stem[-1]}.json"
-        timing = load(timing) if timing.exists() else None
+        timing, truths = load(timing) if timing.exists() else None, references(case)
         for r in sorted(record["configurations"], key=lambda r: (r["strike"], r["method"], -r["target"])):
             plan, (scheme, control, single) = r["plan"], METHODS[r["method"]]
             row = dict(case=case, strike=r["strike"], scheme=scheme, controls=control,
@@ -50,7 +50,7 @@ def summary(study):
                        status=r["status"], runs=r["runs"], rmse="", rmse_over_target="", mean_error="",
                        missed="", missed_beyond_noise="", interval_coverage="")
             if r["runs"]:
-                errors = np.array(r["values"])-REFERENCES[case][r["strike"]]
+                errors = np.array(r["values"])-truths[r["strike"]]
                 ratio = math.sqrt(np.mean(errors**2))/r["target"]
                 half = 1.96*np.array(r["standard_errors"])+r["bias_bound"]
                 row.update(rmse=ratio*r["target"], rmse_over_target=ratio, mean_error=errors.mean(),

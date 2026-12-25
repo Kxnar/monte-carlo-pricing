@@ -10,7 +10,7 @@ at one step per interval:
     difference  E[X_h - X_{h/32}], both grids on the same paths, far less noisy.
 
 The truth for G is the transform, for the others the deterministic references in
-REFERENCES (docs/REFERENCE_PRICES.md). ``ratio`` is Var(P_h) / Var(X_h).
+results/heston-reference-v1. ``ratio`` is Var(P_h) / Var(X_h).
 """
 import argparse
 import json
@@ -22,13 +22,13 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mcpricing.workbench_common import write_csv
 
-# Puts from heston_asian_reference.py, stable to about 1e-6 or better.
-REFERENCES = {
-    "A": {80.: .259024981, 100.: 3.970886534, 120.: 18.038395652},
-    "B": {80.: .224265580, 100.: 3.368387966, 120.: 20.035456717},
-    "C": {80.: .792350514, 100.: 3.284086195, 120.: 20.001475556},
-    "D": {60.: .533761815, 80.: 2.118527618, 100.: 5.816439260, 120.: 12.455157143, 140.: 22.161808576},
-}
+RECORDED = Path(__file__).resolve().parents[1]/"results"/"heston-reference-v1"
+
+
+def references(case):
+    """Strike -> deterministic put price, from the recorded reference files."""
+    record = json.loads((RECORDED/f"case-{case}.json").read_text(encoding="utf-8"))
+    return dict(zip(record["strikes"], record["prices"]))
 
 
 def linear(moments, weights):
@@ -43,6 +43,7 @@ def rows(record):
     total = width*len(steps)
     covariance = np.array(record["pilot"]["covariance"])
     last = (len(steps)-1)*width                            # one step per interval
+    truths = references(record["case"])
     for k, strike in enumerate(strikes):
         p, g = 2+k, 2+n+k
         fits = {"Q_put": [g], "Q_all": [0, 1, g]}
@@ -53,7 +54,7 @@ def rows(record):
             b = np.linalg.solve(covariance[np.ix_(c, c)], covariance[c, last+p])
             combinations[name] = {p: 1., **dict(zip(columns, -b))}
         for name, terms in combinations.items():
-            reference = REFERENCES[record["case"]][strike]
+            reference = truths[strike]
             truth = known[g] if name == "G" else reference+sum(terms.get(c, 0)*known[c] for c in known)
             def weights(i):
                 w = np.zeros(total)
