@@ -40,6 +40,7 @@ CASES = {
           dict(half_range=6., frequency=300., variance_nodes=40),
           (dict(frequency=500.), dict(variance_nodes=56), dict(half_range=8.))),
 }
+GRID_STEPS = (.2, .14, .1, .07)
 # Calls for case D quoted in QuantLib's test suite from Zeng and Kwok (2013), Table 4.
 PUBLISHED_CALLS = (42.5990, 29.3698, 18.2360, 10.0565, 4.9609)
 
@@ -87,11 +88,20 @@ def main():
     parser.add_argument("--case", choices=CASES, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--blocks", type=int, default=16)
+    parser.add_argument("--grid-step", action="store_true",
+                        help="only vary h, the step of the final integral, and write step-CASE.json")
     args = parser.parse_args()
-    path = args.output/f"case-{args.case}.json"
+    path = args.output/f"{'step' if args.grid_step else 'case'}-{args.case}.json"
     if path.exists():
         raise FileExistsError(f"Refusing to overwrite {path}")
     model, times, strikes, base, refinements = CASES[args.case]
+    if args.grid_step:
+        prices = {h: heston_asian_put_references(model, times, strikes, **base, h=h).prices for h in GRID_STEPS}
+        change = {h: float(np.max(np.abs(np.subtract(p, prices[GRID_STEPS[-1]])))) for h, p in prices.items()}
+        write_json(path, dict(case=args.case, strikes=strikes, settings=base, prices=prices, change_from_finest=change,
+                              command=" ".join(sys.argv), environment=environment_metadata()))
+        print(args.case, change)
+        return
     runs = []
     for change in ({}, *refinements):
         start = perf_counter()
