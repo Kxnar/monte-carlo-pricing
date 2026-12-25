@@ -15,7 +15,8 @@ Heston cases A to D of heston_reference.py at every strike. Methods:
 Every method estimates the same put. The controls' coefficients come from a pilot
 stream; split and smooth have none. One observation is one path. Stages:
 
-    law        GBM at the money: gains of control, split and smooth against their predictions
+    law        at the money without interest, at several sizes of the variance: how the gains of
+               control, split and smooth scale. Under GBM also against their predictions
     variance   variance per path and its shape, one variance step per month
     band       share of paths on which the remainder of split is not zero
     bias       smooth at 1, 2 and 4 steps per month on common noise, against the reference
@@ -24,6 +25,7 @@ stream; split and smooth have none. One observation is one path. Stages:
 Results are written one file per stage and case; finished files are skipped.
 """
 import argparse
+from dataclasses import replace
 from functools import cached_property
 import json
 import math
@@ -55,8 +57,34 @@ PILOT_BLOCKS = {c: 4 if c == "D" else 16 for c in CASES}
 STEP_COUNTS = (4, 2, 1)
 REPEATS = 1000
 SAMPLE_SIZES = {c: (256, 1024) if c == "D" else (256, 1024, 4096, 16384) for c in CASES}
-LAW = [GBM(volatility=s, rate=0.) for s in (.05, .1, .2, .4, .6, .8)]
 LAW_CONTRACT = AsianPut(100., tuple(i/12 for i in range(1, 13)), 1.)
+LAW_SCALES = (1/256, 1/64, 1/16, 1/4, 1., 4.)
+
+
+def scaled(model, x):
+    """The Heston model whose variance process is x times that of ``model``."""
+    return replace(model, v0=x*model.v0, theta=x*model.theta, xi=math.sqrt(x)*model.xi)
+
+
+LAWS = {"gbm": [GBM(volatility=s, rate=0.) for s in (.05, .1, .2, .4, .6, .8)],
+        **{c: [scaled(HESTON[c][0], x) for x in LAW_SCALES] for c in ("B", "C")}}
+
+
+def draw(model, times, n, rng, steps=(1,), scheme="exact"):
+    """Conditional moments of the log-returns, (grids, fixings, paths), and one set of normals."""
+    if not isinstance(model, GBM):
+        parts = [(*moments, rng.standard_normal(n)) for moments in return_moments(model, times, steps, n, rng, scheme)]
+        means, sds, normals = (np.array(x) for x in zip(*parts))
+        return means.swapaxes(0, 1), sds.swapaxes(0, 1), normals
+    gaps, s = np.diff(times, prepend=0.)[:, None], model.volatility
+    shape = (1, len(gaps), n)
+    means = np.broadcast_to((model.rate-model.dividend-.5*s*s)*gaps, shape)
+    return means, np.broadcast_to(s*np.sqrt(gaps), shape), rng.standard_normal(shape[1:])
+
+
+def averages(spot, means, sds, normals):
+    logs = np.cumsum(means+sds*normals, axis=0)
+    return spot*np.exp(logs).mean(axis=0), spot*np.exp(logs.mean(axis=0))
 
 
 class Problem:
@@ -103,23 +131,13 @@ class Problem:
         return np.random.default_rng(stable_seed(ROOT_SEED, self.case, *keys))
 
     def draw(self, n, rng, steps=(1,), scheme="exact"):
-        """Conditional moments of the log-returns, (grids, fixings, paths), and one set of normals."""
-        if self.heston:
-            parts = [(*moments, rng.standard_normal(n))
-                     for moments in return_moments(self.model, self.times, steps, n, rng, scheme)]
-            means, sds, normals = (np.array(x) for x in zip(*parts))
-            return means.swapaxes(0, 1), sds.swapaxes(0, 1), normals
-        gaps, s = np.diff(self.times, prepend=0.)[:, None], self.model.volatility
-        shape = (1, len(gaps), n)
-        means = np.broadcast_to((self.model.rate-self.model.dividend-.5*s*s)*gaps, shape)
-        return means, np.broadcast_to(s*np.sqrt(gaps), shape), rng.standard_normal(shape[1:])
+        return draw(self.model, self.times, n, rng, steps, scheme)
 
     def smooth(self, means, sds, normals, k):
         return self.known[k]+self.discount*smoothed_remainder(self.model.spot, self.strikes[k], means, sds, normals)
 
     def averages(self, means, sds, normals):
-        logs = np.cumsum(means+sds*normals, axis=0)
-        return self.model.spot*np.exp(logs).mean(axis=0), self.model.spot*np.exp(logs.mean(axis=0))
+        return averages(self.model.spot, means, sds, normals)
 
     def split(self, a, g, k):
         return self.known[k]+self.discount*remainder(self.strikes[k], a, g)
@@ -237,30 +255,34 @@ def coverage(case):
                 rmse=np.sqrt(np.mean(gap**2, axis=0)), mean_standard_error=errors.mean(axis=0))
 
 
-def law():
-    """Rows by volatility. With r = 0 only sigma^2 T matters, so this covers maturities too."""
-    rows = []
-    for model in LAW:
-        rng, s = np.random.default_rng(stable_seed(ROOT_SEED, "law", model.volatility)), model.volatility
-        gaps, parts = np.diff(LAW_CONTRACT.fixing_times, prepend=0.)[:, None], []
+def law(name):
+    """Rows by total variance: sigma^2 T, or the mean of the integral of v up to T under Heston."""
+    rows, strike, times = [], LAW_CONTRACT.strike, LAW_CONTRACT.fixing_times
+    for i, model in enumerate(LAWS[name]):
+        rng, parts = np.random.default_rng(stable_seed(ROOT_SEED, "law", name, i)), []
         for _ in range(GROUPS):
-            means = np.broadcast_to((model.rate-model.dividend-.5*s*s)*gaps, (len(gaps), 4*BLOCK))
-            normals = rng.standard_normal((4*BLOCK, len(gaps))).T
-            logs = np.cumsum(means+s*np.sqrt(gaps)*normals, axis=0)
-            a, g = 100*np.exp(logs).mean(axis=0), 100*np.exp(logs.mean(axis=0))
-            c = np.cov(np.maximum(100-a, 0), np.maximum(100-g, 0))
-            smooth = smoothed_remainder(100., 100., means, np.broadcast_to(s*np.sqrt(gaps), means.shape), normals)
-            parts.append((c[0, 0], c[0, 0]-c[0, 1]**2/c[1, 1], remainder(100., a, g).var(ddof=1), smooth.var(ddof=1)))
+            means, sds, normals = draw(model, times, 4*BLOCK, rng)
+            a, g = averages(model.spot, means[0], sds[0], normals)
+            c = np.cov(np.maximum(strike-a, 0), np.maximum(strike-g, 0))
+            smooth = smoothed_remainder(model.spot, strike, means[0], sds[0], normals)
+            parts.append((c[0, 0], c[0, 0]-c[0, 1]**2/c[1, 1], remainder(strike, a, g).var(ddof=1), smooth.var(ddof=1)))
         total = np.sum(parts, axis=0)
         without = total-parts                                            # jackknife over groups
         partial = without[:, :1]/without[:, 1:]
-        rows.append(dict(volatility=s, predicted=predicted_gains(model, LAW_CONTRACT), simulated=total[0]/total[1:],
-                         simulated_error=np.sqrt((GROUPS-1)*partial.var(axis=0))))
-        print(rows[-1], flush=True)
-    predicted, simulated = (np.log([r[k] for r in rows]) for k in ("predicted", "simulated"))
-    size = np.log([m.volatility**2*LAW_CONTRACT.maturity for m in LAW])
-    return dict(contract=LAW_CONTRACT.__dict__, methods=("geometric", "split", "smooth"), rows=rows, paths=4*GROUPS*BLOCK,
-                slopes=dict(predicted=np.polyfit(size, predicted, 1)[0], simulated=np.polyfit(size, simulated, 1)[0]))
+        row = dict(simulated=total[0]/total[1:], simulated_error=np.sqrt((GROUPS-1)*partial.var(axis=0)))
+        if name == "gbm":
+            row.update(model=dict(volatility=model.volatility), total_variance=model.volatility**2*times[-1],
+                       predicted=predicted_gains(model, LAW_CONTRACT))
+        else:
+            decay = -math.expm1(-model.kappa*times[-1])/model.kappa
+            row.update(model=dict(v0=model.v0, theta=model.theta, xi=model.xi, scale=LAW_SCALES[i]),
+                       total_variance=model.theta*times[-1]+(model.v0-model.theta)*decay)
+        rows.append(row)
+        print(name, row, flush=True)
+    size = np.log([r["total_variance"] for r in rows])
+    slopes = {k: np.polyfit(size, np.log([r[k] for r in rows]), 1)[0] for k in ("predicted", "simulated") if k in rows[0]}
+    return dict(contract=LAW_CONTRACT.__dict__, methods=("geometric", "split", "smooth"), rows=rows,
+                paths=4*GROUPS*BLOCK, slopes=slopes)
 
 
 def table(folder):
@@ -277,7 +299,7 @@ def table(folder):
     print("Predicted and simulated gains under GBM (jackknife standard error)")
     head("Volatility", *(f"{m}, {kind}" for m in law["methods"] for kind in ("predicted", "simulated")))
     for r in law["rows"]:
-        print(f"| {r['volatility']} | "+" | ".join(f"{digits(p, 4)} | {number(x, e)}" for p, x, e in
+        print(f"| {r['model']['volatility']} | "+" | ".join(f"{digits(p, 4)} | {number(x, e)}" for p, x, e in
               zip(r["predicted"], r["simulated"], r["simulated_error"]))+" |")
 
     print("\nThe same for the five contracts of the workbench, which have interest, dividends and uneven dates")
@@ -323,18 +345,18 @@ def table(folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("stage", choices=("law", "variance", "band", "bias", "coverage", "table"))
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=list(CASES))
+    parser.add_argument("--cases", nargs="+", choices=(*CASES, "gbm"), help="default: all of the stage")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.stage == "table":
         return table(args.output)
-    for case in args.cases if args.stage != "law" else ["gbm"]:
+    stages = dict(law=law, variance=variance, band=band, bias=bias, coverage=coverage)
+    for case in args.cases or (LAWS if args.stage == "law" else CASES):
         path = args.output/f"{args.stage}-{case}.json"
         if path.exists():
             continue
         start = perf_counter()
-        stages = dict(variance=variance, band=band, bias=bias, coverage=coverage)
-        result = law() if args.stage == "law" else stages[args.stage](case)
+        result = stages[args.stage](case)
         write_json(path, dict(stage=args.stage, case=case, **result, root_seed=ROOT_SEED,
                               command=" ".join(sys.argv), environment=environment_metadata()))
         print(f"{args.stage} {case} {perf_counter()-start:.0f}s", flush=True)
