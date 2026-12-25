@@ -26,7 +26,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from heston_bias import exact_means
 from heston_reference import CASES
-from mcpricing.heston_paths import simulate_averages, steps_per_path
+from mcpricing.heston_paths import SCHEMES, simulate_averages, steps_per_path
 from mcpricing.mlmc import LevelStatistics, consistency, level_rates, level_statistics, make_plan, run_plan
 from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
 
@@ -36,21 +36,9 @@ TARGETS = (.05, .02, .01, .005, .002, .001)
 CONTROLS = ("none", "put", "all")             # all: average, geometric average, geometric put
 COEFFICIENT_PATHS = 2**16                     # at one step per interval
 PILOT_PATHS = dict(A=2**18, B=2**18, C=2**18, D=2**16)
-# name: (scheme, controls, single level?)
-METHODS = {
-    "euler-plain": ("euler", "none", True),
-    "euler-put": ("euler", "put", True),
-    "euler-all": ("euler", "all", True),
-    "euler-mlmc-plain": ("euler", "none", False),
-    "euler-mlmc-put": ("euler", "put", False),
-    "qe-plain": ("qe", "none", True),
-    "qe-put": ("qe", "put", True),
-    "qe-all": ("qe", "all", True),
-    "qe-mlmc-plain": ("qe", "none", False),
-    "qe-mlmc-put": ("qe", "put", False),
-    "exact-all": ("exact", "all", True),
-    "exact-mlmc-all": ("exact", "all", False),
-}
+# Every combination. name: (scheme, controls, single level?)
+METHODS = {f"{scheme}-{control}{suffix}": (scheme, control, not suffix)
+           for scheme in SCHEMES for control in CONTROLS for suffix in ("", "-mlmc")}
 RUNS, MANY_RUNS = 50, 200
 MANY_LIMIT, STEP_LIMIT = 2e8, 5e9             # variance steps per configuration, all runs together
 
@@ -190,7 +178,7 @@ def main():
     args = parser.parse_args()
     for case in args.cases:
         if args.stage == "pilot":
-            for scheme in ("exact", "qe", "euler"):
+            for scheme in SCHEMES:
                 pilot(case, scheme, args.output)
         else:
             evaluate(case, args.output)
