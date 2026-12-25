@@ -1,0 +1,75 @@
+# Splitting an Asian put into a known part and a small remainder
+
+The usual way to price an arithmetic Asian option by simulation is to use the geometric Asian option as a control variate. This note explains how much that can gain and where the gain ends, and derives a better use of the same information. The code is in `mcpricing/conditioning.py`. The measurements are in `results/split-v1`.
+
+Notation: `A` and `G` are the arithmetic and geometric averages of the stock at the fixings `t_1 < ... < t_m = T`, and `K` is the strike. Discounting is left out of the formulas.
+
+## 1. What the geometric control leaves behind
+
+Let `V` be the variance of the `m` log-prices of one path around their own mean. Expanding the exponential around that mean gives
+
+$$A = G\left(1+\tfrac12V+\cdots\right).$$
+
+Where both puts pay, they differ by about `GV/2`. The log-prices move by an amount of order `σ√T`, so `V` is of order `σ²T`, and so is the noise left by the control. The noise of the payoff itself is of order `σ√T`. The variance ratio is therefore
+
+$$\frac{\operatorname{Var}(\text{put})}{\operatorname{Var}(\text{put with control})}\approx\frac{C}{\sigma^2T}.$$
+
+Under GBM the constant can be computed. Given `log G`, the log-prices are normal and `V` is a quadratic form in them with known mean and variance, so one integral over `log G` gives `C`. That is `geometric_control_gain`. At the money with twelve monthly fixings and no interest, `C` is about 58.
+
+So the gain falls as volatility and maturity rise. A ratio measured in one mild case says little about another.
+
+## 2. The split
+
+By the inequality of the means, `A >= G`. If `G >= K` the put pays nothing. Hence, on every path,
+
+$$(K-A)^+=\underbrace{(K-A)\,1_{G<K}}_{\text{mean known exactly}}+\underbrace{(A-K)^+\,1_{G<K}}_{\text{remainder}} .$$
+
+The remainder is nonzero only when `G < K < A`. That band has width of order `σ²T` while `log G` spreads over `σ√T`, so few paths fall in it. Nothing is fitted: the first term enters with coefficient one, and no pilot run is needed. Its mean is also a lower bound on the price.
+
+This is Curran's (1994) conditioning argument. The lower bound is the one of Rogers and Shi (1995).
+
+**Known part under GBM.** `log G` is normal. Weighting by `S_j` shifts its mean by `Cov(log S_j, log G)`, so each `E[S_j; G < K]` is a normal probability.
+
+**Known part under Heston.** Write `Y = log(G/S_0)` and `k = log(K/S_0)`. For `c > 0`,
+
+$$\frac1{2\pi i}\int_{c-i\infty}^{c+i\infty}\frac{e^{z(Y-k)}}z\,dz=1_{Y>k},$$
+
+and for `c < 0` the same integral is `-1{Y < k}`. Multiplying by `K - A` and taking expectations leaves two transforms, `E[e^{zY}]` and `E[S_j e^{zY}]`. Both are exponentials of weighted sums of log-returns, so the backward recursion of `heston.py` gives them. The factor `S_j` adds one to the weight of every return up to fixing `j`. The step `h` of the trapezoidal rule costs `exp(-2π|c|/h)`.
+
+These transforms need moments slightly outside the range that always exists. The Riccati equation then blows up in finite time. The time of the blow-up is known in closed form, and the code refuses parameters that reach it.
+
+## 3. Smoothing the remainder
+
+Only a few paths in a thousand reach the band, so the remainder has few contributions and a high kurtosis. It can be integrated along one direction.
+
+Under Heston, the log-returns are independent normals once the variance path is known. Under GBM they are normal from the start. Let `w_i = (m-i+1)/m` be the weight of return `i` in `log G`, `s_i` its conditional standard deviation, and `s² = Σ w_i² s_i²`. Split the vector of standard normals into a multiple `x` of the unit vector `u_i = w_i s_i / s` and the part orthogonal to it. Then
+
+$$\log S_j=\alpha_j+\beta_jx,\qquad \log G=M+sx,\qquad \beta_j=\sum_{i\le j}s_iu_i\ge0,$$
+
+with `x` standard normal and independent of the `α_j`. For fixed `α`, `A` increases with `x`. It reaches `K` at some `x_A`, and `G` does at `x_G = (log K - M)/s >= x_A`. The conditional mean of the remainder is
+
+$$\int_{x_A}^{x_G}(A(x)-K)\,\varphi(x)\,dx .$$
+
+`log A(x)` is convex, so Newton's method started at `x_G` moves towards `x_A` without passing it. The interval is short and the integrand analytic, so six Gauss-Legendre nodes are enough. Every path now contributes a positive, smooth value.
+
+Replacing a random variable by its conditional mean never raises the variance and leaves the expectation unchanged. Dingeç, Sak and Hörmann (2015) combine a control variate with conditional Monte Carlo for Asian options in this way, under Lévy, Heston and regime-switching models.
+
+## 4. What is unbiased, and for what
+
+- One observation is one path. Standard errors are the usual ones.
+- The known part belongs to the continuous-time model. The remainder is simulated with a finite number of variance steps, so the estimator is biased by the time-stepping error of the remainder alone.
+- Under GBM the paths are exact and there is no such bias.
+
+## 5. Where it stops working
+
+- **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.
+- **Long maturities.** `V` grows with `T`, the band widens and the gain falls.
+- **When a deterministic price is available.** The recursions of [REFERENCE_PRICES.md](REFERENCE_PRICES.md) overtake any simulation once a small enough error is wanted. Under GBM they win at every error level.
+- **Tried and not kept.** Sampling the variance from an exponentially tilted law handles the first problem in principle. Tilting a noncentral chi-square gives another one, so the weights are exact and cheap. In case C at strike 80 it cut the variance only about 3.5 times, at the price of a pilot run.
+
+## References
+
+- M. Curran (1994), Valuing Asian and portfolio options by conditioning on the geometric mean price, *Management Science* 40(12).
+- L. C. G. Rogers and Z. Shi (1995), The value of an Asian option, *Journal of Applied Probability* 32(4).
+- K. D. Dingeç, H. Sak and W. Hörmann (2015), Variance reduction for Asian options under a general model framework, *Review of Finance* 19(2).
+- A. Kemna and A. Vorst (1990), A pricing method for options based on average asset values, *Journal of Banking and Finance* 14(1).

@@ -22,6 +22,7 @@ stream; split and smooth have none. One observation is one path. Stages:
 Results are written one file per stage and case; finished files are skipped.
 """
 import argparse
+from functools import cached_property
 import json
 import math
 from pathlib import Path
@@ -57,28 +58,44 @@ LAW_CONTRACT = AsianPut(100., tuple(i/12 for i in range(1, 13)), 1.)
 
 
 class Problem:
-    def __init__(self, case):
+    """One case at some or all of its strikes. Known means are computed when first used."""
+
+    def __init__(self, case, strikes=None):
         self.case, self.heston = case, case in HESTON
         if self.heston:
-            self.model, times, strikes = HESTON[case][:3]
-            contracts = [AsianPut(k, times, times[-1]) for k in strikes]
-            self.prices = json.loads((REFERENCES/f"case-{case}.json").read_text(encoding="utf-8"))["prices"]
-            self.known = [heston_known_part(self.model, c) for c in contracts]
-            self.geometric = [heston_geometric_put(self.model, c).price for c in contracts]
-            self.mean_g = self.model.spot*log_geometric_transform(self.model, times, [1.])[0].real
+            self.model, self.times, every = HESTON[case][:3]
         else:
             self.model, contract = GBM_CASES[case]
-            times, strikes, contracts = contract.fixing_times, (contract.strike,), [contract]
-            self.prices = [asian_put_reference(self.model, contract).price]
-            self.known = [gbm_known_part(self.model, contract)]
-            self.geometric = [geometric_put(self.model, contract)]
-            t, s = np.array(times), self.model.volatility
-            self.mean_g = self.model.spot*math.exp((self.model.rate-self.model.dividend-.5*s*s)*t.mean()
-                                                   + .5*s*s*np.minimum.outer(t, t).mean())
-        self.times, self.strikes = times, strikes
+            self.times, every = contract.fixing_times, (contract.strike,)
+        self.every, self.strikes = every, every if strikes is None else strikes
+        self.contracts = [AsianPut(k, self.times, self.times[-1]) for k in self.strikes]
         carry = self.model.rate-self.model.dividend
-        self.mean_a = self.model.spot*float(np.mean(np.exp(carry*np.array(times))))
-        self.discount = math.exp(-self.model.rate*times[-1])
+        self.mean_a = self.model.spot*float(np.mean(np.exp(carry*np.array(self.times))))
+        self.discount = math.exp(-self.model.rate*self.times[-1])
+
+    @cached_property
+    def prices(self):
+        if not self.heston:
+            return [asian_put_reference(self.model, c).price for c in self.contracts]
+        recorded = json.loads((REFERENCES/f"case-{self.case}.json").read_text(encoding="utf-8"))["prices"]
+        return [recorded[self.every.index(k)] for k in self.strikes]
+
+    @cached_property
+    def known(self):
+        return [(heston_known_part if self.heston else gbm_known_part)(self.model, c) for c in self.contracts]
+
+    @cached_property
+    def geometric(self):
+        return [heston_geometric_put(self.model, c).price if self.heston else geometric_put(self.model, c)
+                for c in self.contracts]
+
+    @cached_property
+    def mean_g(self):
+        if self.heston:
+            return self.model.spot*log_geometric_transform(self.model, self.times, [1.])[0].real
+        t, s = np.array(self.times), self.model.volatility
+        return self.model.spot*math.exp((self.model.rate-self.model.dividend-.5*s*s)*t.mean()
+                                        + .5*s*s*np.minimum.outer(t, t).mean())
 
     def rng(self, *keys):
         return np.random.default_rng(stable_seed(ROOT_SEED, self.case, *keys))
@@ -113,11 +130,11 @@ class Problem:
     def payoff(self, a, k):
         return self.discount*np.maximum(self.strikes[k]-a, 0)
 
-    def coefficients(self):
+    def coefficients(self, rng=None, blocks=None):
         """Frozen least-squares coefficients from the pilot stream, (strikes, 2, 3)."""
-        rng = self.rng("pilot")
+        rng = rng or self.rng("pilot")
         draws = [self.averages(*(x[0] for x in d[:2]), d[2])
-                 for d in (self.draw(BLOCK, rng) for _ in range(PILOT_BLOCKS[self.case]))]
+                 for d in (self.draw(BLOCK, rng) for _ in range(blocks or PILOT_BLOCKS[self.case]))]
         a, g = (np.concatenate(x) for x in zip(*draws))
         fitted = np.zeros((len(self.strikes), 2, 3))
         for k in range(len(self.strikes)):

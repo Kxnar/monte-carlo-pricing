@@ -119,7 +119,7 @@ def _check_moments(model, times, c):
         D = _riccati(model, a.astype(complex), D.astype(complex), gaps[k])[1].real
 
 
-def heston_known_part(model, contract, *, h=0.1, tail=1e-15, block=256):
+def heston_known_part(model, contract, *, h=0.1, tail=1e-12, block=256):
     """Discounted E[(K - A) 1{G < K}] under the exact Heston dynamics.
 
     With Y = log(G / S_0), k = log(K / S_0) and a vertical line Re z = c,
