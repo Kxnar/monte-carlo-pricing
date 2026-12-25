@@ -1,0 +1,258 @@
+"""Randomised quasi-Monte Carlo: Sobol' sequences with hash-based Owen scrambling.
+
+NumPy-only implementation using Joe-Kuo (2008) direction numbers up to 260
+dimensions and Laine-Karras (2011) / Burley (2020) hash-based nested uniform
+(Owen) scrambling.
+"""
+from functools import lru_cache
+from importlib import resources
+import math
+import numpy as np
+
+MAX_SOBOL_DIM = 260
+SOBOL_BITS = 32
+
+# Precompute 16-bit reversal lookup table for fast vectorized 32-bit reversal.
+def _make_rev16():
+    x = np.arange(65536, dtype=np.uint32)
+    out = np.zeros(65536, dtype=np.uint32)
+    for bit in range(16):
+        out |= ((x >> np.uint32(bit)) & np.uint32(1)) << np.uint32(15 - bit)
+    return out
+
+
+_REV16 = _make_rev16()
+
+
+def _bitrev32(x):
+    """Reverse the 32 bits of each uint32 element."""
+    x = np.asarray(x, dtype=np.uint32)
+    return (_REV16[x & np.uint32(0xFFFF)] << np.uint32(16)) | _REV16[x >> np.uint32(16)]
+
+
+@lru_cache(maxsize=1)
+def _load_joe_kuo_table():
+    """Load Joe-Kuo direction-number parameters for dimensions 2..260."""
+    text = resources.files("mcpricing").joinpath("data", "joe_kuo_260.txt").read_text(encoding="utf-8")
+    rows = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = [int(tok) for tok in stripped.split()]
+        d, s, a = parts[0], parts[1], parts[2]
+        ms = tuple(parts[3:])
+        if len(ms) != s:
+            raise ValueError(f"Malformed Joe-Kuo row for dimension {d}.")
+        rows.append((d, s, a, ms))
+    if len(rows) != MAX_SOBOL_DIM - 1:
+        raise ValueError(f"Expected {MAX_SOBOL_DIM - 1} Joe-Kuo rows, got {len(rows)}.")
+    return tuple(rows)
+
+
+@lru_cache(maxsize=32)
+def sobol_direction_numbers(dimension, *, reversed_bits=False):
+    """Return 32-bit Sobol' direction matrix of shape (32, dimension), dtype uint32.
+
+    Row k (0-indexed) stores direction number v_{k+1}, MSB-aligned (bit 31 = 2^-1).
+    When ``reversed_bits`` is True, returns ``_bitrev32`` of the direction matrix so
+    that Gray-code XOR directly yields bit-reversed Sobol' integers ready for
+    Laine-Karras / Burley nested uniform scrambling.
+    """
+    if isinstance(dimension, (bool, np.bool_)) or not isinstance(dimension, (int, np.integer)):
+        raise ValueError("Dimension must be an integer.")
+    if not 1 <= dimension <= MAX_SOBOL_DIM:
+        raise ValueError(f"Dimension must be between 1 and {MAX_SOBOL_DIM}.")
+    V = np.zeros((SOBOL_BITS, dimension), dtype=np.uint32)
+    V[:, 0] = np.uint32(1) << np.arange(SOBOL_BITS - 1, -1, -1, dtype=np.uint32)
+    table = _load_joe_kuo_table()
+    for j in range(1, dimension):
+        _, s, a, ms = table[j - 1]
+        for k in range(1, s + 1):
+            V[k - 1, j] = np.uint32(ms[k - 1]) << np.uint32(SOBOL_BITS - k)
+        for k in range(s + 1, SOBOL_BITS + 1):
+            v = V[k - 1 - s, j] ^ (V[k - 1 - s, j] >> np.uint32(s))
+            for i in range(1, s):
+                if (a >> (s - 1 - i)) & 1:
+                    v ^= V[k - 1 - i, j]
+            V[k - 1, j] = v
+    if reversed_bits:
+        V = _bitrev32(V)
+    V.setflags(write=False)
+    return V
+
+
+def _validate_nonneg_int(value, name, minimum=0):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < minimum:
+        raise ValueError(f"{name} must be an integer of at least {minimum}.")
+    return int(value)
+
+
+def _gray_xor_from_matrix(V, n, start=0):
+    """Generate Gray-code Sobol' uint32 rows for indices [start, start + n)."""
+    d = V.shape[1]
+    if start == 0:
+        # Recursive doubling: Gray code satisfies g(2^k + r) = 2^k ^ g(2^k - 1 - r),
+        # so generating all n points requires exactly n - 1 row XORs.
+        x = np.zeros((n, d), dtype=np.uint32)
+        half = 1
+        k = 0
+        while half < n:
+            end = min(2 * half, n)
+            rem = end - half
+            x[half:end] = x[half - rem:half][::-1] ^ V[k]
+            half *= 2
+            k += 1
+        return x
+    idx = np.arange(start, start + n, dtype=np.uint32)
+    gray = idx ^ (idx >> np.uint32(1))
+    bits = int(gray.max()).bit_length()
+    x = np.zeros((n, d), dtype=np.uint32)
+    for k in range(bits):
+        mask = (gray >> np.uint32(k)) & np.uint32(1)
+        if np.any(mask):
+            x[mask.astype(bool)] ^= V[k]
+    return x
+
+
+def _gray_offset_row(V, index):
+    """Compute a single (1, d) Sobol' row for Gray code of ``index``."""
+    gray = index ^ (index >> 1)
+    row = np.zeros(V.shape[1], dtype=np.uint32)
+    k = 0
+    while gray:
+        if gray & 1:
+            row ^= V[k]
+        gray >>= 1
+        k += 1
+    return row
+
+
+def sobol_uint32(n, dimension, *, start=0):
+    """Return unscrambled Gray-code Sobol' points as 32-bit unsigned integers."""
+    n = _validate_nonneg_int(n, "Point count", minimum=1)
+    start = _validate_nonneg_int(start, "Start index", minimum=0)
+    if start + n > (1 << SOBOL_BITS):
+        raise ValueError(f"start + n must not exceed 2^{SOBOL_BITS}.")
+    V = sobol_direction_numbers(dimension, reversed_bits=False)
+    return _gray_xor_from_matrix(V, n, start=start)
+
+
+def _laine_karras_scramble_reversed(y_rev, col_seeds, rng):
+    """Apply Laine-Karras / Burley nested uniform scrambling to bit-reversed uint32 points.
+
+    Each step in ``y = (y + seed) mod 2^32`` followed by ``y ^= y * c`` (with even
+    ``c``) is a bijection on uint32 in which bit k (from LSB) is XORed with a
+    function of strictly lower bits 0..k-1. Because ``y_rev`` is bit-reversed,
+    lower bits correspond to MSB prefixes in [0, 1), so every dyadic elementary
+    interval of a (t, m, s)-net is preserved identically.
+
+    For any fixed input, ``y + seed`` is exactly uniform on {0, ..., 2^32 - 1}
+    and the remaining operations are bijections, so the scrambled 32-bit prefix
+    is exactly uniform on {0, ..., 2^32 - 1}. Adding independent continuous
+    jitter in [2^-21, 1 - 2^-21] before scaling by 2^-32 keeps every coordinate
+    strictly inside [2^-53, 1 - 2^-53] with floor(u * 2^32) == z identically
+    (no float64 rounding across bin boundaries, never 0.0 or 1.0).
+    """
+    y = y_rev + col_seeds
+    y ^= y * np.uint32(0x6C50B47C)
+    y ^= y * np.uint32(0xB82F1E52)
+    y ^= y * np.uint32(0xC7AFE638)
+    y ^= y * np.uint32(0x8D22F6E6)
+    z = _bitrev32(y)
+    # In-place float64 conversion: u = (z + jitter) * 2^-32 in [2^-53, 1 - 2^-53].
+    u = rng.random(z.shape)
+    u *= 1.0 - 2.0**-20
+    u += 2.0**-21
+    u += z
+    u *= 2.0**-32
+    return u
+
+
+def _as_rng(seed):
+    if isinstance(seed, np.random.Generator):
+        return seed
+    return np.random.default_rng(seed)
+
+
+def sobol_points(n, dimension, *, scramble=True, seed=None, start=0):
+    """Generate ``n`` Sobol' points in ``(0, 1)^dimension`` (or ``[0, 1)^dimension`` unscrambled).
+
+    Unscrambled points use Gray-code ordering with Joe-Kuo direction numbers and
+    agree bit-for-bit with ``scipy.stats.qmc.Sobol(d=dimension, scramble=False)``.
+    Scrambled points use Laine-Karras / Burley hash-based nested uniform (Owen)
+    scrambling with independent sub-32-bit uniform jitter, so every point is
+    marginally uniform on (0, 1), never exactly 0 or 1, and every (t, m, s)-net
+    stratification property is preserved.
+    """
+    n = _validate_nonneg_int(n, "Point count", minimum=1)
+    start = _validate_nonneg_int(start, "Start index", minimum=0)
+    if start + n > (1 << SOBOL_BITS):
+        raise ValueError(f"start + n must not exceed 2^{SOBOL_BITS}.")
+    if not scramble:
+        V = sobol_direction_numbers(dimension, reversed_bits=False)
+        return _gray_xor_from_matrix(V, n, start=start).astype(np.float64) * (2.0**-SOBOL_BITS)
+    rng = _as_rng(seed)
+    V_rev = sobol_direction_numbers(dimension, reversed_bits=True)
+    y_rev = _gray_xor_from_matrix(V_rev, n, start=start)
+    col_seeds = rng.integers(0, 1 << 32, size=(1, dimension), dtype=np.uint32)
+    return _laine_karras_scramble_reversed(y_rev, col_seeds, rng)
+
+
+def norm_ppf(p):
+    """Inverse standard normal CDF via Wichura (1988) Algorithm AS 241 (PPND16).
+
+    Pure NumPy implementation accurate to ~1e-15 relative error across (0, 1).
+    """
+    p = np.asarray(p, dtype=np.float64)
+    if not np.all(np.isfinite(p)) or np.any((p <= 0.0) | (p >= 1.0)):
+        raise ValueError("Probabilities must be finite and strictly inside (0, 1).")
+    q = p - 0.5
+    out = np.empty_like(p)
+
+    central = np.abs(q) <= 0.425
+    if np.any(central):
+        qc = q[central]
+        r = 0.180625 - qc * qc
+        num = (((((((2.5090809287301226727e3 * r + 3.3430575583588128105e4) * r
+                   + 6.7265770927008700853e4) * r + 4.5921953931549871457e4) * r
+                  + 1.3731693765509461125e4) * r + 1.9715909503065514427e3) * r
+                 + 1.3314166789178437745e2) * r + 3.3871328727963666080e0)
+        den = (((((((5.2264952788528545610e3 * r + 2.8729085735721942674e4) * r
+                   + 3.9307895800092710610e4) * r + 2.1213794301586595867e4) * r
+                  + 5.3941960214247511077e3) * r + 6.8718700749205790830e2) * r
+                 + 4.2313330701600911252e1) * r + 1.0)
+        out[central] = qc * (num / den)
+
+    tail = ~central
+    if np.any(tail):
+        pt = p[tail]
+        qt = q[tail]
+        rt = np.sqrt(-np.log(np.where(qt < 0.0, pt, 1.0 - pt)))
+        res = np.empty_like(rt)
+        mid = rt <= 5.0
+        if np.any(mid):
+            rm = rt[mid] - 1.6
+            mn = (((((((7.74545014278341407640e-4 * rm + 2.27238449892691845833e-2) * rm
+                      + 2.41780725177450611770e-1) * rm + 1.27045825245236838258e0) * rm
+                     + 3.64784832476320460504e0) * rm + 5.76949722146069140550e0) * rm
+                    + 4.63033784615654529590e0) * rm + 1.42343711074968357734e0)
+            md = (((((((1.05075007164441684324e-9 * rm + 5.47593808499534494600e-4) * rm
+                      + 1.51986665636164571966e-2) * rm + 1.48103976427480074590e-1) * rm
+                     + 6.89767334985100004550e-1) * rm + 1.67638483018380384940e0) * rm
+                    + 2.05319162663775882187e0) * rm + 1.0)
+            res[mid] = mn / md
+        far = ~mid
+        if np.any(far):
+            rf = rt[far] - 5.0
+            fn = (((((((2.01033439929228813265e-7 * rf + 2.71155556874348757815e-5) * rf
+                      + 1.24266094738807843860e-3) * rf + 2.65321895265761230930e-2) * rf
+                     + 2.96560571828504891230e-1) * rf + 1.78482653991729133580e0) * rf
+                    + 5.46378491116411436990e0) * rf + 6.65790464350110377720e0)
+            fd = (((((((2.04426310338993978564e-15 * rf + 1.42151175831644588870e-7) * rf
+                      + 1.84631831751005468180e-5) * rf + 7.86869131145613259100e-4) * rf
+                     + 1.48753612908506148525e-2) * rf + 1.36929880922735805310e-1) * rf
+                    + 5.99832206555887937690e-1) * rf + 1.0)
+            res[far] = fn / fd
+        out[tail] = np.where(qt < 0.0, -res, res)
+    return out
