@@ -254,17 +254,25 @@ def table(folder):
     load = lambda stage, case: json.loads((folder/f"{stage}-{case}.json").read_text(encoding="utf-8"))
     def head(*names):
         print("\n| "+" | ".join(names)+" |\n|"+"---|"*2+"---:|"*(len(names)-2))
+    def digits(x, n):
+        return f"{float(f'{x:.{n}g}'):,.0f}" if x >= 99.5 else f"{x:.{n}g}"
     def number(x, e):
-        """x to the digits its standard error supports, at least two."""
-        digits = max(2, 1+math.floor(math.log10(x))-math.floor(math.log10(e))) if e else 4
-        return f"{float(f'{x:.{digits}g}'):,.0f}" if x >= 99.5 else f"{x:.{digits}g}"
+        """x to the digits its standard error supports, at least two, and the error."""
+        return f"{digits(x, max(2, 1+math.floor(math.log10(x))-math.floor(math.log10(e))))} ({digits(e, 2)})"
 
-    print("Variance of plain Monte Carlo divided by variance of each method (jackknife standard error)")
+    law = load("law", "gbm")
+    print("Predicted and simulated gains under GBM (jackknife standard error)")
+    head("Volatility", *(f"{m}, {kind}" for m in law["methods"] for kind in ("predicted", "simulated")))
+    for r in law["rows"]:
+        print(f"| {r['volatility']} | "+" | ".join(f"{digits(p, 4)} | {number(x, e)}" for p, x, e in
+              zip(r["predicted"], r["simulated"], r["simulated_error"]))+" |")
+
+    print("\nVariance of plain Monte Carlo divided by variance of each method (jackknife standard error)")
     head("Case", "K", *METHODS[1:], "kurtosis of smooth")
     for case in CASES:
         r = load("variance", case)
         for k, strike in enumerate(r["strikes"]):
-            print(f"| {case} | {strike:.0f} | "+" | ".join(f"{number(x, e)} ({e:.2g})" for x, e in
+            print(f"| {case} | {strike:.0f} | "+" | ".join(number(x, e) for x, e in
                   zip(r["reduction"][k][1:], r["reduction_error"][k][1:]))+f" | {r['kurtosis'][k][4]:,.0f} |")
     zs = np.array([z for case in CASES for row in load("variance", case)["z"] for z in row])
     print(f"\n(mean - reference) / standard error: {len(zs)} values, largest {abs(zs).max():.2f}, "

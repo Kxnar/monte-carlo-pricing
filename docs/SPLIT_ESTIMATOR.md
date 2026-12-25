@@ -64,13 +64,18 @@ $$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2
 
 `predicted_gains` computes the constants. There is nothing to fit. Here is the at-the-money case with twelve monthly fixings, one year and no interest (`results/split-v1/law-gbm.json`, 2^20 paths per row, jackknife standard errors):
 
-| Volatility | Control: predicted, simulated | Split: predicted, simulated | Smoothed: predicted, simulated |
-|---:|---:|---:|---:|
-@@TABLE@@
+| Volatility | Control, predicted | simulated | Split, predicted | simulated | Smoothed, predicted | simulated |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5% | 23,160 | 23,410 (97) | 7,576,000 | 7,400,000 (450,000) | 2,109,000,000 | 2,090,000,000 (25,000,000) |
+| 10% | 5,765 | 5,840 (21) | 909,800 | 890,000 (41,000) | 126,600,000 | 127,000,000 (1,500,000) |
+| 20% | 1,427 | 1,468 (4.9) | 105,100 | 106,000 (3,100) | 7,312,000 | 7,360,000 (77,000) |
+| 40% | 347 | 368 (1.4) | 11,280 | 10,500 (240) | 393,300 | 390,000 (4,100) |
+| 60% | 149 | 161 (0.6) | 2,885 | 2,840 (54) | 67,590 | 64,400 (800) |
+| 80% | 81.01 | 88.2 (0.31) | 1,057 | 1,020 (17) | 18,810 | 17,300 (210) |
 
 ![Predicted and simulated gains](../results/split-v1/law.svg)
 
-Terms of relative order `σ√T` are dropped, and at 80% volatility the prediction is still within 10%. I derived these orders here. A short literature search did not turn them up, but they may well be known. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
+The prediction drops terms of higher order in `σ√T`. It is off by at most 9%, at 80% volatility. I derived these orders here. A short literature search did not turn them up, but they may well be known. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
 
 ## 5. What is unbiased, and for what
 
