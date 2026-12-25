@@ -12,6 +12,20 @@ from mcpricing.asian import ControlFit, fit_control as py_fit_control, geometric
 from mcpricing.gbm import AsianPut, GBM, path_summaries
 
 
+def backends():
+    info = native.backend_info()
+    return ("scalar", "avx2") if info["avx2_compiled"] and info["cpu_avx2_fma"] else ("scalar",)
+
+
+def parameters(model, contract):
+    return (model.spot, model.rate, model.dividend, model.volatility,
+            contract.strike, contract.maturity, contract.fixing_times)
+
+
+def raw_price(model, contract, n_paths, seed, **options):
+    return native._ext.price_asian(*parameters(model, contract), n_paths, seed, **options)
+
+
 class NativeUnavailableTests(unittest.TestCase):
     """Verify explicit failure behavior when the optional extension is absent."""
 
@@ -90,12 +104,7 @@ class NativeKernelTests(unittest.TestCase):
         except ImportError:
             ref_scipy = None
 
-        backends = ["scalar"]
-        info = native.backend_info()
-        if info["avx2_compiled"] and info["cpu_avx2_fma"]:
-            backends.append("avx2")
-
-        for backend in backends:
+        for backend in backends():
             got = native._ext.inv_norm_cdf(probs, backend=backend)
             abs_err = np.abs(got - ref)
             rel_err = abs_err / np.maximum(np.abs(ref), 1.0)
@@ -135,18 +144,13 @@ class NativeKernelTests(unittest.TestCase):
             ),
         ]
 
-        backends = ["scalar"]
-        info = native.backend_info()
-        if info["avx2_compiled"] and info["cpu_avx2_fma"]:
-            backends.append("avx2")
-
         for name, model, contract in cases:
             shocks = rng.standard_normal((1024, len(contract.fixing_times)))
             ref_summary = path_summaries(model, contract.fixing_times, shocks)
             ref_arith = contract.payoff(model, ref_summary.arithmetic)
             ref_geom = contract.payoff(model, ref_summary.geometric)
 
-            for backend in backends:
+            for backend in backends():
                 got_arith, got_geom = native.payoffs_from_shocks(model, contract, shocks, backend=backend)
                 np.testing.assert_allclose(
                     got_arith, ref_arith, rtol=1e-12, atol=1e-12,
@@ -212,64 +216,85 @@ class NativeKernelTests(unittest.TestCase):
             # Different chunking granularities must compute the same shocks and agree to rounding error.
             coeff = fit1.coefficient if method == "geometric_cv" else 0.0
             known = geometric_put(self.model, self.monthly) if method == "geometric_cv" else 0.0
-            for chunk_obs in (17, 128, 2048):
-                mean_c, se_c, n_c = native._ext.price_asian(
-                    self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
-                    self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
-                    n_paths, 22, method=method, coefficient=coeff, known_geometric=known,
+            for chunk_obs in (17, 128, 511):
+                mean_c, se_c, n_c = raw_price(
+                    self.model, self.monthly, n_paths, 22, method=method, coefficient=coeff, known_geometric=known,
                     threads=3, chunk_obs=chunk_obs,
                 )
                 self.assertEqual(n_c, est1.independent_samples)
                 self.assertAlmostEqual(mean_c, est1.price, places=12)
                 self.assertAlmostEqual(se_c, est1.standard_error, places=12)
 
-    def test_pilot_and_production_use_distinct_stream_tags(self):
-        # Even at the raw _native level with identical seed, pilot and production streams must differ.
-        n = 512
-        coeff, var, cov = native._ext.fit_control(
-            self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
-            self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
-            n, 777, threads=1,
-        )
-        # Reconstruct pilot arithmetic mean is not returned directly, so compare production IID
-        # against a pilot-sized run using different stream tag via covariance sanity + direct check:
-        # Run with same seed on production; verify we can distinguish pilot vs production by checking
-        # that production shocks at obs=0 differ from pilot shocks (tested via stream tags in Philox).
-        prod_block = native._ext.philox4x32_10(0, 0, 0, 0, 777, 0)
-        pilot_block = native._ext.philox4x32_10(0, 0, 0, 1, 777, 0)
-        self.assertNotEqual(prod_block, pilot_block)
-        self.assertTrue(math.isfinite(coeff) and var > 0 and cov > 0)
+    def test_observations_use_the_documented_counters(self):
+        # Rebuild every observation from single Philox blocks: counter (path, fixing pair, stream), key seed.
+        seed, nd = (7 << 32) | 5, statistics.NormalDist()
+
+        def normals(path, fixings, stream):
+            words = []
+            for pair in range((fixings + 1) // 2):
+                words += native._ext.philox4x32_10(path & 0xFFFFFFFF, path >> 32, pair, stream, seed & 0xFFFFFFFF, seed >> 32)
+            return [nd.inv_cdf((((high << 32 | low) >> 12) + 0.5) * 2.0**-52)
+                    for low, high in zip(words[:2 * fixings:2], words[1:2 * fixings:2])]
+
+        n = 70                                              # one full tile and part of a second
+        for contract in (self.monthly, AsianPut(100.0, (0.3, 0.5, 1.0), 1.0), AsianPut(100.0, (1.0,), 1.0)):
+            m = len(contract.fixing_times)
+            for backend in backends():
+                with self.subTest(fixings=m, backend=backend):
+                    for first in (0, 2**32 - 33, 2**40 + 1):    # the second run crosses the 32-bit boundary
+                        shocks = np.array([normals(first + i, m, 0) for i in range(n)])
+                        up, _ = native.payoffs_from_shocks(self.model, contract, shocks)
+                        down, _ = native.payoffs_from_shocks(self.model, contract, -shocks)
+                        for method, values in (("iid", up), ("antithetic", 0.5 * (up + down))):
+                            paths = n if method == "iid" else 2 * n
+                            mean, error, count = raw_price(self.model, contract, paths, seed, method=method,
+                                                           backend=backend, first_obs=first)
+                            self.assertEqual(count, n)
+                            self.assertAlmostEqual(mean, values.mean(), delta=1e-11)
+                            self.assertAlmostEqual(error, values.std(ddof=1) / math.sqrt(n), delta=1e-11)
+                    shocks = np.array([normals(i, m, 1) for i in range(n)])
+                    x, y = native.payoffs_from_shocks(self.model, contract, shocks)
+                    covariance = np.cov(x, y)
+                    fit = native._ext.fit_control(*parameters(self.model, contract), n, seed, backend=backend)
+                    np.testing.assert_allclose(fit[1:], (covariance[1, 1], covariance[0, 1]), rtol=1e-11)
+
+    def test_a_run_can_be_split(self):
+        # Two halves of the stream, merged by hand, are the whole run: no observation is lost or used twice.
+        first, second = (raw_price(self.model, self.monthly, 5000, 3, first_obs=k) for k in (0, 5000))
+        whole = raw_price(self.model, self.monthly, 10000, 3)
+        self.assertAlmostEqual(whole[0], 0.5 * (first[0] + second[0]), delta=1e-12)
+
+    def test_parallel_tasks(self):
+        run = native._ext._parallel_tasks
+        for threads in (1, 2, 6, 50):
+            self.assertEqual(run(40, threads, -1, 100), [1] * 40)       # each task exactly once
+            with self.assertRaisesRegex(RuntimeError, "task failed"):   # an exception reaches the caller
+                run(40, threads, 7, 100)
+            for allowed in (0, 1):                                      # the system refuses threads
+                self.assertEqual(run(40, threads, -1, allowed), [1] * 40)
+        self.assertEqual(run(0, 4, -1, 100), [])
 
     def test_avx2_and_scalar_backends_agree(self):
-        info = native.backend_info()
-        if not (info["avx2_compiled"] and info["cpu_avx2_fma"]):
+        if "avx2" not in backends():
             self.skipTest("AVX2 backend not available on this host")
 
         fit_s = native._ext.fit_control(
-            self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
-            self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
-            4096, 55, threads=1, backend="scalar",
+            *parameters(self.model, self.monthly), 4096, 55, threads=1, backend="scalar",
         )
         fit_a = native._ext.fit_control(
-            self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
-            self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
-            4096, 55, threads=1, backend="avx2",
+            *parameters(self.model, self.monthly), 4096, 55, threads=1, backend="avx2",
         )
         for s_val, a_val in zip(fit_s, fit_a):
             self.assertAlmostEqual(a_val, s_val, delta=1e-12 * max(1.0, abs(s_val)))
 
         known = geometric_put(self.model, self.monthly)
         for method in ("iid", "antithetic", "geometric_cv"):
-            res_s = native._ext.price_asian(
-                self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
-                self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
-                8192, 66, method=method, coefficient=fit_s[0], known_geometric=known,
+            res_s = raw_price(
+                self.model, self.monthly, 8192, 66, method=method, coefficient=fit_s[0], known_geometric=known,
                 threads=1, backend="scalar",
             )
-            res_a = native._ext.price_asian(
-                self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
-                self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
-                8192, 66, method=method, coefficient=fit_s[0], known_geometric=known,
+            res_a = raw_price(
+                self.model, self.monthly, 8192, 66, method=method, coefficient=fit_s[0], known_geometric=known,
                 threads=1, backend="avx2",
             )
             self.assertEqual(res_a[2], res_s[2])

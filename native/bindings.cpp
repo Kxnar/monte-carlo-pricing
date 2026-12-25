@@ -1,35 +1,27 @@
-#include "kernel.hpp"
-#include "inv_norm.hpp"
+#include "engine.hpp"
+#include "parallel.hpp"
 #include "philox.hpp"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
-#include <tuple>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 namespace py = pybind11;
+using namespace mcpricing;
 
 namespace {
 
-mcpricing::Method parse_method(const std::string& method) {
-    if (method == "iid") return mcpricing::Method::IID;
-    if (method == "antithetic") return mcpricing::Method::Antithetic;
-    if (method == "geometric_cv") return mcpricing::Method::GeometricCV;
-    throw std::invalid_argument("Method must be iid, antithetic or geometric_cv.");
-}
+using Array = py::array_t<double, py::array::c_style | py::array::forcecast>;
 
-mcpricing::Backend parse_backend(const std::string& backend) {
-    if (backend == "auto") return mcpricing::Backend::Auto;
-    if (backend == "scalar") return mcpricing::Backend::Scalar;
-    if (backend == "avx2") return mcpricing::Backend::Avx2;
-    throw std::invalid_argument("Backend must be auto, scalar or avx2.");
-}
-
-std::string compiler_id() {
+std::string compiler() {
 #if defined(_MSC_VER)
     return "MSVC " + std::to_string(_MSC_FULL_VER);
 #elif defined(__clang__)
@@ -41,157 +33,133 @@ std::string compiler_id() {
 #endif
 }
 
+Method parse_method(const std::string& method) {
+    if (method == "iid") return Method::iid;
+    if (method == "antithetic") return Method::antithetic;
+    if (method == "geometric_cv") return Method::geometric_cv;
+    throw std::invalid_argument("Method must be iid, antithetic or geometric_cv.");
+}
+
+py::dict backend_info() {
+    py::dict info;
+    info["active"] = find_kernel("auto").name;
+    info["avx2_compiled"] = avx2_compiled();
+    info["cpu_avx2_fma"] = cpu_has_avx2_fma();
+    info["compiler"] = compiler();
+    return info;
+}
+
+py::tuple price_asian(double spot, double rate, double dividend, double volatility, double strike, double maturity,
+                      const std::vector<double>& fixing_times, uint64_t n_paths, uint64_t seed,
+                      const std::string& method, double coefficient, double known_geometric, int threads,
+                      size_t chunk_obs, const std::string& backend, uint64_t first_obs) {
+    const Contract contract(spot, rate, dividend, volatility, strike, maturity, fixing_times);
+    const Kernel& kernel = find_kernel(backend);
+    const Method parsed = parse_method(method);
+    const Run run{parsed == Method::antithetic ? n_paths / 2 : n_paths, first_obs, seed, threads, chunk_obs};
+    if (run.observations < 2) throw std::invalid_argument("At least two observations are needed.");
+    Moments m;
+    {
+        py::gil_scoped_release release;
+        m = price(kernel, contract.schedule, parsed, run, coefficient, known_geometric);
+    }
+    const double n = static_cast<double>(m.n);
+    return py::make_tuple(m.mean_x, std::sqrt(m.yy / (n - 1.0) / n), m.n);
+}
+
+py::tuple fit_control(double spot, double rate, double dividend, double volatility, double strike, double maturity,
+                      const std::vector<double>& fixing_times, uint64_t pilot_paths, uint64_t seed, int threads,
+                      size_t chunk_obs, const std::string& backend) {
+    const Contract contract(spot, rate, dividend, volatility, strike, maturity, fixing_times);
+    const Kernel& kernel = find_kernel(backend);
+    if (pilot_paths < 2) throw std::invalid_argument("At least two observations are needed.");
+    Moments m;
+    {
+        py::gil_scoped_release release;
+        m = pilot(kernel, contract.schedule, Run{pilot_paths, 0, seed, threads, chunk_obs});
+    }
+    const double n = static_cast<double>(m.n);
+    return py::make_tuple(m.yy > 0.0 ? m.xy / m.yy : 0.0, m.yy / (n - 1.0), m.xy / (n - 1.0));
+}
+
+py::tuple payoffs_from_shocks(double spot, double rate, double dividend, double volatility, double strike,
+                              double maturity, const std::vector<double>& fixing_times, const Array& shocks,
+                              const std::string& backend) {
+    if (shocks.ndim() != 2 || static_cast<size_t>(shocks.shape(1)) != fixing_times.size()) {
+        throw std::invalid_argument("Shocks must have shape (paths, fixings).");
+    }
+    const Contract contract(spot, rate, dividend, volatility, strike, maturity, fixing_times);
+    const Kernel& kernel = find_kernel(backend);
+    const size_t n = static_cast<size_t>(shocks.shape(0));
+    Array arithmetic(shocks.shape(0)), geometric(shocks.shape(0));
+    const double* z = shocks.data();
+    double *a = arithmetic.mutable_data(), *g = geometric.mutable_data();
+    {
+        py::gil_scoped_release release;
+        kernel.both_from_normals(contract.schedule, z, n, a, g);
+    }
+    return py::make_tuple(arithmetic, geometric);
+}
+
+Array inv_norm_cdf(const Array& u, const std::string& backend) {
+    const Kernel& kernel = find_kernel(backend);
+    Array z(std::vector<py::ssize_t>(u.shape(), u.shape() + u.ndim()));
+    const double* in = u.data();
+    double* out = z.mutable_data();
+    const size_t n = static_cast<size_t>(u.size());
+    {
+        py::gil_scoped_release release;
+        kernel.inverse_normal(in, out, n);
+    }
+    return z;
+}
+
+// For the tests of parallel_for: which tasks ran, if task `failing` throws and the system
+// refuses every thread after the first `allowed`.
+std::vector<int> parallel_tasks(int tasks, int threads, int failing, int allowed) {
+    std::vector<int> runs(static_cast<size_t>(tasks));
+    int started = 0;
+    py::gil_scoped_release release;
+    parallel_for(
+        static_cast<uint64_t>(tasks), threads,
+        [&](uint64_t i) {
+            if (static_cast<int>(i) == failing) throw std::runtime_error("task failed");
+            ++runs[static_cast<size_t>(i)];
+        },
+        [&](const auto& worker) {
+            if (started++ >= allowed) throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+            return std::thread(worker);
+        });
+    return runs;
+}
+
 }  // namespace
 
 PYBIND11_MODULE(_native, m) {
-    m.doc() = "Optional C++17 Monte Carlo kernel for arithmetic Asian puts under GBM.";
-
-    m.def(
-        "backend_info",
-        []() {
-            const auto resolved = mcpricing::resolve_backend(mcpricing::Backend::Auto);
-            py::dict info;
-            info["active"] = mcpricing::backend_name(resolved);
-            info["avx2_compiled"] = mcpricing::has_avx2_compiled();
-            info["cpu_avx2_fma"] = mcpricing::cpu_supports_avx2_fma();
-            info["compiler"] = compiler_id();
-            info["default_chunk_obs"] = mcpricing::DEFAULT_CHUNK_OBS;
-            return info;
-        },
-        "Return runtime ISA dispatch and compiler metadata.");
-
-    m.def(
-        "philox4x32_10",
-        [](uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t k0, uint32_t k1) {
-            const auto out = mcpricing::philox4x32_10(c0, c1, c2, c3, k0, k1);
-            return py::make_tuple(out[0], out[1], out[2], out[3]);
-        },
-        py::arg("c0"), py::arg("c1"), py::arg("c2"), py::arg("c3"),
-        py::arg("k0"), py::arg("k1"),
-        "Compute one Philox4x32-10 counter block.");
-
-    m.def(
-        "inv_norm_cdf",
-        [](py::array_t<double, py::array::c_style | py::array::forcecast> u,
-           const std::string& backend) {
-            const auto be = parse_backend(backend);
-            const auto buf = u.request();
-            py::array_t<double> out(buf.shape);
-            auto out_buf = out.request();
-            const size_t n = static_cast<size_t>(buf.size);
-            {
-                py::gil_scoped_release release;
-                mcpricing::inv_norm_cdf_array_native(
-                    static_cast<const double*>(buf.ptr),
-                    static_cast<double*>(out_buf.ptr),
-                    n, be);
-            }
-            return out;
-        },
-        py::arg("u"), py::arg("backend") = "auto",
-        "Evaluate the inverse standard normal CDF on an array of probabilities in (0, 1).");
-
-    m.def(
-        "price_asian",
-        [](double spot, double rate, double dividend, double volatility,
-           double strike, double maturity, const std::vector<double>& fixing_times,
-           uint64_t n_paths, uint64_t seed, const std::string& method,
-           double coefficient, double known_geometric,
-           int threads, uint64_t chunk_obs, const std::string& backend) {
-            const auto meth = parse_method(method);
-            const auto be = parse_backend(backend);
-            const auto sched = mcpricing::build_schedule(
-                spot, rate, dividend, volatility, strike, maturity, fixing_times);
-            mcpricing::EstimateResult res;
-            {
-                py::gil_scoped_release release;
-                res = mcpricing::price_asian_native(
-                    sched, meth, n_paths, seed, coefficient, known_geometric,
-                    threads, chunk_obs, be);
-            }
-            return py::make_tuple(res.mean, res.standard_error, res.independent_samples);
-        },
-        py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("volatility"),
-        py::arg("strike"), py::arg("maturity"), py::arg("fixing_times"),
-        py::arg("n_paths"), py::arg("seed"), py::arg("method") = "iid",
-        py::arg("coefficient") = 0.0, py::arg("known_geometric") = 0.0,
-        py::arg("threads") = 1, py::arg("chunk_obs") = mcpricing::DEFAULT_CHUNK_OBS,
-        py::arg("backend") = "auto");
-
-    m.def(
-        "fit_control",
-        [](double spot, double rate, double dividend, double volatility,
-           double strike, double maturity, const std::vector<double>& fixing_times,
-           uint64_t pilot_paths, uint64_t seed,
-           int threads, uint64_t chunk_obs, const std::string& backend) {
-            const auto be = parse_backend(backend);
-            const auto sched = mcpricing::build_schedule(
-                spot, rate, dividend, volatility, strike, maturity, fixing_times);
-            mcpricing::PilotResult res;
-            {
-                py::gil_scoped_release release;
-                res = mcpricing::fit_control_native(
-                    sched, pilot_paths, seed, threads, chunk_obs, be);
-            }
-            return py::make_tuple(res.coefficient, res.variance, res.covariance);
-        },
-        py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("volatility"),
-        py::arg("strike"), py::arg("maturity"), py::arg("fixing_times"),
-        py::arg("pilot_paths"), py::arg("seed"),
-        py::arg("threads") = 1, py::arg("chunk_obs") = mcpricing::DEFAULT_CHUNK_OBS,
-        py::arg("backend") = "auto");
-
-    m.def(
-        "payoffs_from_shocks",
-        [](double spot, double rate, double dividend, double volatility,
-           double strike, double maturity, const std::vector<double>& fixing_times,
-           py::array_t<double, py::array::c_style | py::array::forcecast> shocks,
-           const std::string& backend) {
-            const auto be = parse_backend(backend);
-            const auto buf = shocks.request();
-            if (buf.ndim != 2 || static_cast<size_t>(buf.shape[1]) != fixing_times.size()) {
-                throw std::invalid_argument("Shocks must have shape (paths, fixings).");
-            }
-            const size_t n_paths = static_cast<size_t>(buf.shape[0]);
-            py::array_t<double> out_arith(n_paths);
-            py::array_t<double> out_geom(n_paths);
-            auto arith_buf = out_arith.request();
-            auto geom_buf = out_geom.request();
-            const auto sched = mcpricing::build_schedule(
-                spot, rate, dividend, volatility, strike, maturity, fixing_times);
-            {
-                py::gil_scoped_release release;
-                mcpricing::payoffs_from_shocks_native(
-                    sched,
-                    static_cast<const double*>(buf.ptr),
-                    n_paths,
-                    static_cast<double*>(arith_buf.ptr),
-                    static_cast<double*>(geom_buf.ptr),
-                    be);
-            }
-            return py::make_tuple(out_arith, out_geom);
-        },
-        py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("volatility"),
-        py::arg("strike"), py::arg("maturity"), py::arg("fixing_times"),
-        py::arg("shocks"), py::arg("backend") = "auto");
-
-    m.def(
-        "benchmark_stages",
-        [](uint64_t n_paths, size_t n_fixings, uint64_t seed,
-           const std::string& stage, const std::string& backend) {
-            int stage_id = 0;
-            if (stage == "philox") stage_id = 0;
-            else if (stage == "philox_invnorm") stage_id = 1;
-            else if (stage == "exp") stage_id = 2;
-            else throw std::invalid_argument("stage must be philox, philox_invnorm or exp.");
-            const auto be = parse_backend(backend);
-            double sink = 0.0;
-            {
-                py::gil_scoped_release release;
-                sink = mcpricing::benchmark_stages_native(n_paths, n_fixings, seed, stage_id, be);
-            }
-            return sink;
-        },
-        py::arg("n_paths"), py::arg("n_fixings"), py::arg("seed"),
-        py::arg("stage"), py::arg("backend") = "auto");
+    using py::arg;
+    m.doc() = "Optional C++17 kernel for arithmetic Asian puts. Use it through mcpricing.native.";
+    m.def("backend_info", &backend_info);
+    m.def("price_asian", &price_asian, "(mean, standard error, independent observations)",
+          arg("spot"), arg("rate"), arg("dividend"), arg("volatility"), arg("strike"), arg("maturity"),
+          arg("fixing_times"), arg("n_paths"), arg("seed"), arg("method") = "iid", arg("coefficient") = 0.0,
+          arg("known_geometric") = 0.0, arg("threads") = 1, arg("chunk_obs") = CHUNK, arg("backend") = "auto",
+          arg("first_obs") = 0);
+    m.def("fit_control", &fit_control, "(coefficient, variance of the control, covariance)",
+          arg("spot"), arg("rate"), arg("dividend"), arg("volatility"), arg("strike"), arg("maturity"),
+          arg("fixing_times"), arg("pilot_paths"), arg("seed"), arg("threads") = 1, arg("chunk_obs") = CHUNK,
+          arg("backend") = "auto");
+    m.def("payoffs_from_shocks", &payoffs_from_shocks, "Discounted arithmetic and geometric puts, path by path",
+          arg("spot"), arg("rate"), arg("dividend"), arg("volatility"), arg("strike"), arg("maturity"),
+          arg("fixing_times"), arg("shocks"), arg("backend") = "auto");
+    m.def("inv_norm_cdf", &inv_norm_cdf, arg("u"), arg("backend") = "auto");
+    m.def("philox4x32_10", [](uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t k0, uint32_t k1) {
+        const PhiloxBlock r = philox4x32_10({{c0, c1, c2, c3}}, k0, k1);
+        return py::make_tuple(r.c[0], r.c[1], r.c[2], r.c[3]);
+    });
+    m.def("benchmark_stage", [](int stage, size_t paths, size_t fixings, const std::string& backend) {
+        const Kernel& kernel = find_kernel(backend);
+        py::gil_scoped_release release;
+        return kernel.stage(stage, paths, fixings);
+    }, arg("stage"), arg("paths"), arg("fixings"), arg("backend") = "auto");
+    m.def("_parallel_tasks", &parallel_tasks);
 }

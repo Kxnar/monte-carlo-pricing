@@ -1,5 +1,7 @@
+#include "inv_norm.hpp"
 #include "kernel.hpp"
-#include "kernel_impl.hpp"
+#include "path_kernel.hpp"
+#include "philox.hpp"
 
 #include <immintrin.h>
 #if defined(_MSC_VER)
@@ -9,6 +11,8 @@
 #include <cmath>
 #include <cstdint>
 
+// AVX2 + FMA kernel: the only unit compiled for more than the baseline CPU. It is reached through
+// avx2_kernel, its single external symbol, and only after the CPU check in engine.cpp.
 namespace mcpricing {
 namespace {
 
@@ -109,7 +113,7 @@ inline __m256d inv_norm_tail_pd(__m256d p) noexcept {
     if (_mm256_movemask_pd(_mm256_cmp_pd(p_min, _mm256_set1_pd(1.5e-11), _CMP_NGE_UQ)) != 0) {
         alignas(32) double pv[4], zv[4];
         _mm256_store_pd(pv, p);
-        for (int i = 0; i < 4; ++i) zv[i] = inv_norm_cdf_scalar(pv[i]);
+        for (int i = 0; i < 4; ++i) zv[i] = inverse_normal(pv[i]);
         return _mm256_load_pd(zv);
     }
 
@@ -151,7 +155,7 @@ inline void central_num_den_pd(__m256d q, __m256d rc, __m256d& num, __m256d& den
 
 struct Avx2Simd {
     static constexpr size_t width = 4;
-    static constexpr size_t tile_paths = 64;
+    static constexpr size_t tile = 64;
 
     struct Vec {
         __m256d v;
@@ -161,20 +165,20 @@ struct Avx2Simd {
         Vec operator/(Vec o) const noexcept { return {_mm256_div_pd(v, o.v)}; }
     };
 
-    struct KeySchedule {
+    struct Keys {
         __m256i rk0[10];
         __m256i rk1[10];
     };
 
-    static KeySchedule make_keys(uint64_t seed) noexcept {
-        KeySchedule ks;
+    static Keys make_keys(uint64_t seed) noexcept {
+        Keys ks;
         uint32_t k0 = static_cast<uint32_t>(seed);
         uint32_t k1 = static_cast<uint32_t>(seed >> 32);
         for (int r = 0; r < 10; ++r) {
             ks.rk0[r] = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(k0)));
             ks.rk1[r] = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(k1)));
-            k0 += PHILOX_W32_0;
-            k1 += PHILOX_W32_1;
+            k0 += PHILOX_W0;
+            k1 += PHILOX_W1;
         }
         return ks;
     }
@@ -183,31 +187,26 @@ struct Avx2Simd {
     static Vec splat(double x) noexcept { return {_mm256_set1_pd(x)}; }
     static Vec load(const double* p) noexcept { return {_mm256_load_pd(p)}; }
     static void store(double* p, Vec x) noexcept { _mm256_store_pd(p, x.v); }
-    static void storeu(double* p, Vec x) noexcept { _mm256_storeu_pd(p, x.v); }
-    static Vec gather_strided(const double* p, size_t stride) noexcept {
-        return {_mm256_set_pd(p[3 * stride], p[2 * stride], p[stride], p[0])};
-    }
     static Vec fmadd(Vec a, Vec b, Vec c) noexcept { return {_mm256_fmadd_pd(a.v, b.v, c.v)}; }
-    static Vec fnmadd(Vec a, Vec b, Vec c) noexcept { return {_mm256_fnmadd_pd(a.v, b.v, c.v)}; }
     static Vec max(Vec a, Vec b) noexcept { return {_mm256_max_pd(a.v, b.v)}; }
     static Vec exp(Vec a) noexcept { return {exp_pd(a.v)}; }
-    static double hsum(Vec a) noexcept {
+    static double sum(Vec a) noexcept {
         alignas(32) double out[4];
         _mm256_store_pd(out, a.v);
         return out[0] + out[1] + out[2] + out[3];
     }
 
-    static void generate_uniform_pair(
-        const KeySchedule& ks, uint64_t obs_base, uint32_t pair_idx, uint32_t stream_tag,
+    static void uniforms(
+        const Keys& ks, uint64_t obs_base, uint32_t pair_idx, uint32_t stream_tag,
         double* u_e, double* u_o) noexcept {
-        const __m256i m0 = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(PHILOX_M4x32_0)));
-        const __m256i m1 = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(PHILOX_M4x32_1)));
+        const __m256i m0 = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(PHILOX_M0)));
+        const __m256i m1 = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(PHILOX_M1)));
         const __m256i c23 = _mm256_set1_epi64x(static_cast<int64_t>(
             (static_cast<uint64_t>(stream_tag) << 32) | static_cast<uint64_t>(pair_idx)));
         const __m256i one_bits = _mm256_set1_epi64x(0x3FF0000000000000ULL);
         const __m256d offset = _mm256_set1_pd(1.0 - 0x1.0p-53);
 
-        for (size_t i = 0; i < tile_paths; i += 8) {
+        for (size_t i = 0; i < tile; i += 8) {
             const uint64_t o = obs_base + i;
             __m256i a0 = _mm256_set_epi64x(o + 3, o + 2, o + 1, o + 0);
             __m256i a1 = _mm256_set_epi64x(o + 7, o + 6, o + 5, o + 4);
@@ -240,7 +239,7 @@ struct Avx2Simd {
 
     // Tiled 64-lane Wichura AS241: central rational with Montgomery paired vdivpd,
     // followed by compacted AVX2 evaluation on only the ~15% tail lanes.
-    static void inv_norm_tile(const double* u, double* z) noexcept {
+    static void inverse_normal(const double* u, double* z) noexcept {
         const __m256d zero_v = _mm256_setzero_pd();
         const __m256d one = _mm256_set1_pd(1.0);
         const __m256d half = _mm256_set1_pd(0.5);
@@ -249,7 +248,7 @@ struct Avx2Simd {
         const __m256d c_r0 = _mm256_set1_pd(0.180625);
 
         uint64_t tail_mask = 0;
-        for (size_t i = 0; i < tile_paths; i += 8) {
+        for (size_t i = 0; i < tile; i += 8) {
             const __m256d q0 = _mm256_sub_pd(_mm256_load_pd(u + i), half);
             const __m256d q1 = _mm256_sub_pd(_mm256_load_pd(u + i + 4), half);
             const uint64_t m0 = static_cast<uint64_t>(
@@ -270,8 +269,8 @@ struct Avx2Simd {
         }
 
         if (tail_mask != 0) {
-            alignas(32) double tp[tile_paths], tz[tile_paths];
-            uint8_t tidx[tile_paths];
+            alignas(32) double tp[tile], tz[tile];
+            uint8_t tidx[tile];
             size_t nt = 0;
             for (uint64_t m = tail_mask; m != 0; m &= m - 1) {
                 const unsigned bit = ctz64(m);
@@ -291,45 +290,6 @@ struct Avx2Simd {
 
 }  // namespace
 
-ChunkMoments1D run_price_chunk_avx2(
-    const PrecomputedSchedule& sched, Method method,
-    uint64_t obs_start, uint64_t obs_count,
-    uint64_t seed, double coefficient, double known_geometric) {
-    return run_price_chunk_impl<Avx2Simd>(
-        sched, method, obs_start, obs_count, seed, coefficient, known_geometric);
-}
-
-ChunkMoments2D run_pilot_chunk_avx2(
-    const PrecomputedSchedule& sched,
-    uint64_t obs_start, uint64_t obs_count,
-    uint64_t seed) {
-    return run_pilot_chunk_impl<Avx2Simd>(sched, obs_start, obs_count, seed);
-}
-
-void payoffs_from_shocks_avx2(
-    const PrecomputedSchedule& sched, const double* shocks, size_t n_paths,
-    double* out_arith, double* out_geom) {
-    payoffs_from_shocks_impl<Avx2Simd>(sched, shocks, n_paths, out_arith, out_geom);
-}
-
-void inv_norm_cdf_array_avx2(const double* in_u, double* out_z, size_t n) {
-    alignas(32) double u_tile[Avx2Simd::tile_paths], z_tile[Avx2Simd::tile_paths];
-    size_t i = 0;
-    for (; i + Avx2Simd::tile_paths <= n; i += Avx2Simd::tile_paths) {
-        for (size_t k = 0; k < Avx2Simd::tile_paths; k += 4) {
-            _mm256_store_pd(u_tile + k, _mm256_loadu_pd(in_u + i + k));
-        }
-        Avx2Simd::inv_norm_tile(u_tile, z_tile);
-        for (size_t k = 0; k < Avx2Simd::tile_paths; k += 4) {
-            _mm256_storeu_pd(out_z + i + k, _mm256_load_pd(z_tile + k));
-        }
-    }
-    for (; i < n; ++i) out_z[i] = inv_norm_cdf_scalar(in_u[i]);
-}
-
-double benchmark_stages_avx2(
-    uint64_t n_paths, size_t n_fixings, uint64_t seed, int stage) {
-    return benchmark_stages_impl<Avx2Simd>(n_paths, n_fixings, seed, stage);
-}
+extern const Kernel avx2_kernel = PathKernel<Avx2Simd>::table("avx2");
 
 }  // namespace mcpricing

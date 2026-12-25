@@ -69,9 +69,9 @@ def fit_control(
     """Fit a frozen geometric control variate on an independent pilot stream."""
     ext = _require_native()
     _validate_model_and_contract(model, contract)
-    n = _validate_int(pilot_paths, "Pilot paths", 2)
+    n = _validate_int(pilot_paths, "Pilot paths", 2, 1 << 53)
     s = _validate_int(seed, "Seed", 0, (1 << 64) - 1)
-    t = _validate_int(threads, "Threads", 1)
+    t = _validate_int(threads, "Threads", 1, 1024)
 
     coefficient, variance, covariance = ext.fit_control(
         model.spot,
@@ -110,9 +110,9 @@ def price_asian(
     """Price an arithmetic Asian put under GBM using the compiled C++17 kernel."""
     ext = _require_native()
     _validate_model_and_contract(model, contract)
-    n = _validate_int(n_paths, "Paths", 2)
+    n = _validate_int(n_paths, "Paths", 2, 1 << 53)
     s = _validate_int(seed, "Seed", 0, (1 << 64) - 1)
-    t = _validate_int(threads, "Threads", 1)
+    t = _validate_int(threads, "Threads", 1, 1024)
 
     if method not in ("iid", "antithetic", "geometric_cv"):
         raise ValueError("Method must be iid, antithetic or geometric_cv.")

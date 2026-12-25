@@ -30,6 +30,10 @@ jobs:
           cache: pip
       - run: python -m pip install .
       - run: python -c "from mcpricing import native; assert native.available(), 'native extension failed to build'; print(native.backend_info())"
+      - name: Only the AVX2 unit may contain AVX instructions
+        run: |
+          python -m pip install setuptools pybind11
+          python native/check_isa.py --reverse
       - run: python -m unittest discover -s tests -v
       - run: mcpricing price --samples 2000
       - run: mcpricing benchmark --scenarios mixture --strikes 100 --sizes 1000 --groups 2 --repeats 2 --pilot-samples 500 --bootstrap 100 --output smoke-results

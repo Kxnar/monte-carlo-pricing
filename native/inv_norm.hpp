@@ -1,18 +1,19 @@
 #pragma once
 
 #include <cmath>
-#include <limits>
 
+// Unnamed namespace: every unit compiles its own copy, see kernel.hpp.
 namespace mcpricing {
+namespace {
 
 // Wichura, M. J. (1988). "Algorithm AS 241: The Percentage Points of the
 // Normal Distribution." Applied Statistics, 37(3), 477-484.
 // Full IEEE-754 double-precision approximation across (0, 1), including deep tails.
-inline double inv_norm_cdf_scalar(double p) noexcept {
+inline double inverse_normal(double p) noexcept {
     if (!(p > 0.0 && p < 1.0)) {
-        if (p == 0.0) return -std::numeric_limits<double>::infinity();
-        if (p == 1.0) return std::numeric_limits<double>::infinity();
-        return std::numeric_limits<double>::quiet_NaN();
+        if (p == 0.0) return -HUGE_VAL;
+        if (p == 1.0) return HUGE_VAL;
+        return NAN;
     }
 
     const double q = p - 0.5;
@@ -60,4 +61,5 @@ inline double inv_norm_cdf_scalar(double p) noexcept {
     return (q < 0.0) ? -x : x;
 }
 
+}  // namespace
 }  // namespace mcpricing
