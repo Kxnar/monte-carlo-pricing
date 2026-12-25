@@ -75,7 +75,11 @@ $$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2
 
 ![Predicted and simulated gains](../results/split-v1/law.svg)
 
-The prediction drops terms of higher order in `σ√T`. It is off by at most 9%, at 80% volatility. I derived these orders here. A short literature search did not turn them up, but they may well be known. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
+The prediction drops terms of higher order in `σ√T`. It is off by at most 9%, at 80% volatility. The calculation also covers strikes away from the money, uneven dates, interest and dividends. On the five contracts of the workbench, at one strike each, it is within 17% of the simulated gain for the control, 7% for the split and 11% for the smoothed split.
+
+The powers themselves need the carry `(r - q)T` to be small against `σ√T`. With a fixed carry and a falling volatility, the forward prices at the fixings differ by more than the noise does. The gap between the averages then has a part that does not shrink, and the gains grow more slowly than the powers say. `predicted_gains` includes this.
+
+I derived these orders here. A second derivation, made without sight of the code, gave the same orders and constants. A short literature search did not turn them up, but they may well be known. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
 
 ## 5. What is unbiased, and for what
 

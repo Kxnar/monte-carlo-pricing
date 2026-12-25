@@ -267,6 +267,13 @@ def table(folder):
         print(f"| {r['volatility']} | "+" | ".join(f"{digits(p, 4)} | {number(x, e)}" for p, x, e in
               zip(r["predicted"], r["simulated"], r["simulated_error"]))+" |")
 
+    print("\nThe same for the five contracts of the workbench, which have interest, dividends and uneven dates")
+    head("Case", *(f"{m}, {kind}" for m in law["methods"] for kind in ("predicted", "simulated")))
+    for case, (model, contract) in GBM_CASES.items():
+        r = load("variance", case)
+        print(f"| {case} | "+" | ".join(f"{digits(p, 4)} | {number(r['reduction'][0][i], r['reduction_error'][0][i])}"
+              for p, i in zip(predicted_gains(model, contract), (1, 3, 4)))+" |")
+
     print("\nVariance of plain Monte Carlo divided by variance of each method (jackknife standard error)")
     head("Case", "K", *METHODS[1:], "kurtosis of smooth")
     for case in CASES:
