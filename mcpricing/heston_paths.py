@@ -21,8 +21,10 @@ euler   Full truncation (Lord, Koekkoek and van Dijk, 2010): v may go negative a
         max(v, 0) is used in drift and diffusion.
 qe      Andersen (2008), quadratic-exponential, with his martingale correction, so
         that E[S] is exact for every h. The first two conditional moments of v are
-        exact. Both branches are increasing functions of one normal, which lets a
-        coarse step reuse the scaled sum of the fine normals.
+        exact. Both branches are functions of one normal z, so a coarse step can
+        reuse the scaled sum of the fine normals. The exponential branch increases
+        in z; the quadratic one, a (b + z)^2, decreases for z < -b, and b can be as
+        small as 1. That loosens the coupling but does not affect its validity.
 exact   v is drawn from its noncentral chi-square law. Only I is approximated, by
         the trapezoidal rule. A coarse grid reuses every second value of v, so its
         variance is still exact and costs nothing.
