@@ -202,7 +202,7 @@ def bench_lock():
         path.rmdir()
 
 
-def run_timings(smoke):
+def run_timings(smoke, lock_held):
     """Seconds per complete estimate: all of price_asian or price_asian_rqmc for 32 n paths.
 
     Normals (or Sobol' points, scrambling and the inverse normal), paths, payoffs and the error
@@ -232,7 +232,7 @@ def run_timings(smoke):
                                  price_asian_rqmc(m, c, n, TIMING_RANDOMISATIONS, s, k, control=b)))
     seconds = [[] for _ in jobs]
     order = np.random.default_rng(np.random.SeedSequence(ROOT_SEED, spawn_key=(STREAMS["timings"],)))
-    with nullcontext() if smoke else bench_lock():  # smoke timings are thrown away
+    with nullcontext() if smoke or lock_held else bench_lock():  # smoke timings are thrown away
         for _, n, _, call in jobs:
             if n == 64:
                 call()  # untimed: fills the direction-number cache
@@ -274,10 +274,11 @@ def main():
     parser.add_argument("--cases", nargs="+", choices=list(CASES), default=list(CASES))
     parser.add_argument("--output", type=Path, default=REPOSITORY / "results" / "rqmc-v1")
     parser.add_argument("--smoke", action="store_true", help="tiny grid to check the plumbing")
+    parser.add_argument("--lock-held", action="store_true", help="timings: the caller already holds the bench lock")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if args.part == "timings":
-        save(args.output, "timings", lambda: run_timings(args.smoke))
+        save(args.output, "timings", lambda: run_timings(args.smoke, args.lock_held))
         return
     run = run_accuracy if args.part == "accuracy" else run_coverage
     for case_id in args.cases:
