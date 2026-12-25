@@ -5,15 +5,29 @@ import numpy as np
 
 from mcpricing.barrier import (
     DownAndOutPut,
+    _erfc_vec,
+    _inv_mills_and_log_sf,
+    _normal_ppf_lower_from_log_p,
     barrier_put_reference,
     continuous_down_and_out_put,
+    estimate_central_fd,
+    estimate_likelihood_ratio,
+    estimate_naive_pathwise,
+    estimate_one_step_survival,
+    estimate_oss_conditional,
+    naive_pathwise_bias_reference,
+    tune_central_fd,
 )
 from mcpricing.gbm import GBM
 
 try:
-    from scipy.stats import multivariate_normal
+    from scipy.special import erfc as sp_erfc, erfcx as sp_erfcx
+    from scipy.stats import multivariate_normal, norm as sp_norm
 except ImportError:
+    sp_erfc = None
+    sp_erfcx = None
     multivariate_normal = None
+    sp_norm = None
 
 try:
     import QuantLib as ql
@@ -60,7 +74,6 @@ def _one_date_independent(model, strike, barrier, maturity):
     dig_price = disc_r * _norm_cdf(-d2_b)
     dig_delta = -disc_r * _norm_pdf(d2_b) / (model.spot * sd)
     dig_gamma = disc_r * _norm_pdf(d2_b) * (d2_b / sd + 1.0) / (model.spot * model.spot * sd)
-    # d(-d2_b)/dsigma = d1_b / sigma
     dig_vega = disc_r * _norm_pdf(d2_b) * (d1_b / model.volatility)
     jump = strike - barrier
     return (
@@ -123,7 +136,7 @@ class BarrierReferenceTests(unittest.TestCase):
 
     def test_greeks_match_finite_differences_and_homogeneity(self):
         model = GBM(spot=100.0, rate=0.03, dividend=0.01, volatility=0.25)
-        times = (0.1, 0.25, 0.6, 1.0)  # also exercises non-uniform monitoring dates
+        times = (0.1, 0.25, 0.6, 1.0)  # non-uniform monitoring dates
         contract = DownAndOutPut(strike=110.0, barrier=90.0, monitoring_times=times, maturity=1.0)
         ref = barrier_put_reference(model, contract)
 
@@ -138,7 +151,6 @@ class BarrierReferenceTests(unittest.TestCase):
         pv_dn = barrier_put_reference(GBM(100.0, 0.03, 0.01, 0.25 - h_v), contract).price
         self.assertAlmostEqual(ref.vega, (pv_up - pv_dn) / (2.0 * h_v), delta=1e-5)
 
-        # Price is homogeneous of degree 1 in (S_0, K, B).
         lam = 1.07
         scaled_ref = barrier_put_reference(
             GBM(lam * model.spot, model.rate, model.dividend, model.volatility),
@@ -162,7 +174,6 @@ class BarrierReferenceTests(unittest.TestCase):
                 ql.BlackConstantVol(today, ql.NullCalendar(), model.volatility, dc)
             ),
         )
-        # Continuous analytic cross-check.
         opt_cont = ql.BarrierOption(
             ql.Barrier.DownOut,
             90.0,
@@ -176,7 +187,6 @@ class BarrierReferenceTests(unittest.TestCase):
         )
         self.assertAlmostEqual(cont_ours, opt_cont.NPV(), delta=1e-12)
 
-        # QuantLib discrete-monitoring MC (isBiased=True checks barrier only at timeSteps dates).
         times = tuple((i + 1) / 12 for i in range(11)) + (1.0,)
         ref = barrier_put_reference(model, DownAndOutPut(110.0, 90.0, times, 1.0))
         opt_mc = ql.BarrierOption(
@@ -214,15 +224,39 @@ class BarrierReferenceTests(unittest.TestCase):
             err_b = abs(ref.price - continuous_down_and_out_put(model, contract, bgk_shift=True))
             errors_unshifted.append(err_u)
             errors_bgk.append(err_b)
-            # BGK shift should substantially beat the unshifted continuous formula.
             self.assertLess(err_b, 0.25 * err_u)
 
-        # Unshifted error decays like m^{-1/2}, BGK error decays like m^{-1}.
         ratio_u = math.log(errors_unshifted[0] / errors_unshifted[2]) / math.log(counts[2] / counts[0])
         ratio_b = math.log(errors_bgk[0] / errors_bgk[2]) / math.log(counts[2] / counts[0])
         self.assertGreater(ratio_u, 0.45)
         self.assertLess(ratio_u, 0.60)
         self.assertGreater(ratio_b, 0.95)
+
+    def test_special_functions_accuracy(self):
+        if sp_erfc is None or sp_norm is None:
+            self.skipTest("scipy is required to verify special function approximations")
+        xs = np.concatenate([np.linspace(-25.0, 25.0, 2001), np.array([0.0, 0.46875, 4.0])])
+        ref_erfc = sp_erfc(xs)
+        got_erfc = _erfc_vec(xs)
+        mask = ref_erfc > 1e-300
+        self.assertLess(float(np.max(np.abs(got_erfc[mask] - ref_erfc[mask]) / ref_erfc[mask])), 1e-14)
+
+        a = np.concatenate([np.linspace(-8.5, 7.0, 500), np.linspace(7.01, 30.0, 500)])
+        lam, lsf, _ = _inv_mills_and_log_sf(a)
+        ref_lsf = sp_norm.logsf(a)
+        ref_lam = math.sqrt(2.0 / math.pi) / sp_erfcx(a / math.sqrt(2.0))
+        self.assertLess(float(np.max(np.abs(lam - ref_lam) / ref_lam)), 1e-13)
+        self.assertLess(float(np.max(np.abs(lsf - ref_lsf))), 1e-12)
+
+        log_p = np.concatenate([np.linspace(-600.0, -0.7, 500), np.log(np.linspace(0.01, 0.5, 500))])
+        got_acklam = _normal_ppf_lower_from_log_p(log_p, refine=False)
+        got_refined = _normal_ppf_lower_from_log_p(log_p, refine=True)
+        ref_ppf = -sp_norm.isf(np.exp(log_p))
+        self.assertLess(
+            float(np.max(np.abs(got_acklam - ref_ppf) / np.maximum(1.0, np.abs(ref_ppf)))),
+            2e-9,
+        )
+        self.assertLess(float(np.max(np.abs(got_refined - ref_ppf))), 1e-12)
 
     def test_validation(self):
         with self.assertRaises(ValueError):
@@ -239,6 +273,134 @@ class BarrierReferenceTests(unittest.TestCase):
                 DownAndOutPut(strike=100.0, barrier=85.0, monitoring_times=(0.5, 1.0), maturity=1.0),
                 points_per_sd=0.5,
             )
+
+
+class BarrierGreekEstimatorTests(unittest.TestCase):
+    def setUp(self):
+        self.model = GBM(spot=100.0, rate=0.03, dividend=0.01, volatility=0.25)
+
+    def test_naive_pathwise_bias_matches_formula(self):
+        cases = [
+            (70.0, 100.0, (0.25, 0.5, 0.75, 1.0)),
+            (90.0, 110.0, tuple((i + 1) / 12 for i in range(11)) + (1.0,)),
+            (88.0, 105.0, (0.2, 0.55, 1.0)),  # non-uniform dates
+        ]
+        for idx, (barrier, strike, times) in enumerate(cases):
+            contract = DownAndOutPut(strike=strike, barrier=barrier, monitoring_times=times, maturity=1.0)
+            bref = naive_pathwise_bias_reference(self.model, contract)
+            self.assertLess(bref.refinement, 1e-9)
+
+            # Independent check: missing_delta == -(B / S_0) * dV/dB.
+            hb = 1e-4
+            v_up = barrier_put_reference(
+                self.model, DownAndOutPut(strike, barrier + hb, times, 1.0)
+            ).price
+            v_dn = barrier_put_reference(
+                self.model, DownAndOutPut(strike, barrier - hb, times, 1.0)
+            ).price
+            fd_missing = -(barrier / self.model.spot) * (v_up - v_dn) / (2.0 * hb)
+            self.assertAlmostEqual(bref.missing_delta, fd_missing, delta=1e-7)
+
+            est = estimate_naive_pathwise(self.model, contract, n_paths=65536, seed=1000 + idx)
+            with self.subTest(barrier=barrier, strike=strike, m=len(times)):
+                # Naive pathwise fails badly against the true Greeks.
+                self.assertGreater(abs(est.delta - bref.true_delta) / est.delta_se, 20.0)
+                self.assertGreater(abs(est.vega - bref.true_vega) / est.vega_se, 20.0)
+                # Measured naive pathwise equals true Greek minus the exact missing term.
+                self.assertLess(abs(est.delta - bref.expected_naive_delta) / est.delta_se, 4.0)
+                self.assertLess(abs(est.vega - bref.expected_naive_vega) / est.vega_se, 4.0)
+
+    def test_unbiased_estimators_match_reference(self):
+        cases = [
+            (70.0, 100.0, tuple((i + 1) / 4 for i in range(3)) + (1.0,)),
+            (90.0, 110.0, tuple((i + 1) / 12 for i in range(11)) + (1.0,)),
+            (95.0, 110.0, tuple((i + 1) / 12 for i in range(11)) + (1.0,)),
+            (88.0, 105.0, (0.15, 0.45, 1.0)),
+        ]
+        for idx, (barrier, strike, times) in enumerate(cases):
+            contract = DownAndOutPut(strike=strike, barrier=barrier, monitoring_times=times, maturity=1.0)
+            ref = barrier_put_reference(self.model, contract)
+            for j, fn in enumerate(
+                (estimate_likelihood_ratio, estimate_one_step_survival, estimate_oss_conditional)
+            ):
+                est = fn(self.model, contract, n_paths=32768, seed=2000 + 10 * idx + j)
+                with self.subTest(method=est.method, barrier=barrier, m=len(times)):
+                    self.assertLess(abs(est.price - ref.price) / est.price_se, 4.0)
+                    self.assertLess(abs(est.delta - ref.delta) / est.delta_se, 4.0)
+                    self.assertLess(abs(est.vega - ref.vega) / est.vega_se, 4.0)
+
+    def test_oss_conditional_exact_at_m1_and_reduces_variance(self):
+        c1 = DownAndOutPut(strike=110.0, barrier=85.0, monitoring_times=(1.0,), maturity=1.0)
+        ref1 = barrier_put_reference(self.model, c1)
+        rb1 = estimate_oss_conditional(self.model, c1, n_paths=128, seed=1)
+        self.assertAlmostEqual(rb1.price, ref1.price, delta=1e-13)
+        self.assertAlmostEqual(rb1.delta, ref1.delta, delta=1e-13)
+        self.assertAlmostEqual(rb1.vega, ref1.vega, delta=1e-13)
+        self.assertEqual(rb1.delta_se, 0.0)
+
+        c4 = DownAndOutPut(strike=110.0, barrier=90.0, monitoring_times=(0.25, 0.5, 0.75, 1.0), maturity=1.0)
+        oss = estimate_one_step_survival(self.model, c4, n_paths=32768, seed=71)
+        rb = estimate_oss_conditional(self.model, c4, n_paths=32768, seed=72)
+        self.assertLess(rb.delta_se, oss.delta_se)
+        self.assertLess(rb.vega_se, oss.vega_se)
+
+    def test_lr_variance_grows_with_monitoring_dates(self):
+        c4 = DownAndOutPut(strike=110.0, barrier=80.0, monitoring_times=(0.25, 0.5, 0.75, 1.0), maturity=1.0)
+        c52 = DownAndOutPut(
+            strike=110.0,
+            barrier=80.0,
+            monitoring_times=tuple((i + 1) / 52 for i in range(51)) + (1.0,),
+            maturity=1.0,
+        )
+        lr4 = estimate_likelihood_ratio(self.model, c4, n_paths=32768, seed=301)
+        lr52 = estimate_likelihood_ratio(self.model, c52, n_paths=32768, seed=302)
+        # Delta score variance scales like 1/dt_1 = m; vega score variance scales like m.
+        self.assertGreater(lr52.delta_se, 2.0 * lr4.delta_se)
+        self.assertGreater(lr52.vega_se, 2.0 * lr4.vega_se)
+
+    def test_central_fd_u_curve_and_pilot(self):
+        times = tuple((i + 1) / 12 for i in range(11)) + (1.0,)
+        contract = DownAndOutPut(strike=110.0, barrier=80.0, monitoring_times=times, maturity=1.0)
+        ref = barrier_put_reference(self.model, contract)
+
+        # Evaluate RMSE at tiny, intermediate, and large spot bumps over 12 repeats.
+        rmses = {}
+        h_times_var = []
+        for h in (0.05, 4.0, 16.0):
+            errs = []
+            vars_h = []
+            for r in range(12):
+                est = estimate_central_fd(
+                    self.model, contract, n_paths=16384, seed=4000 + r, bump_spot=h, bump_vol=0.02
+                )
+                errs.append(est.delta - ref.delta)
+                vars_h.append((est.delta_se ** 2) * 16384)
+            rmses[h] = math.sqrt(sum(e * e for e in errs) / len(errs))
+            if h <= 4.0:
+                h_times_var.append(h * (sum(vars_h) / len(vars_h)))
+        # Intermediate bump beats both tiny (variance dominated) and huge (bias dominated).
+        self.assertLess(rmses[4.0], 0.5 * rmses[0.05])
+        self.assertLess(rmses[4.0], 0.5 * rmses[16.0])
+        # h * Var(D_FD(h)) stays of the same order across 80x change in h (Var ~ 1/h).
+        self.assertLess(max(h_times_var) / min(h_times_var), 2.5)
+
+        pilot = tune_central_fd(self.model, contract, target_paths=32768, pilot_paths=8192, seed=5001)
+        self.assertGreater(pilot.bump_spot, 0.0)
+        self.assertLess(pilot.bump_spot, self.model.spot - contract.barrier)
+        self.assertGreater(pilot.bump_vol, 0.0)
+        self.assertLess(pilot.bump_vol, self.model.volatility)
+        est_fd = estimate_central_fd(
+            self.model,
+            contract,
+            n_paths=32768,
+            seed=5002,
+            bump_spot=pilot.bump_spot,
+            bump_vol=pilot.bump_vol,
+        )
+        self.assertLess(abs(est_fd.delta - ref.delta), 0.02)
+
+        with self.assertRaises(ValueError):
+            estimate_central_fd(self.model, contract, n_paths=1024, seed=1, bump_spot=25.0, bump_vol=0.01)
 
 
 if __name__ == "__main__":
