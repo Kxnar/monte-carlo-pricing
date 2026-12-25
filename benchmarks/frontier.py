@@ -37,7 +37,7 @@ from mcpricing.workbench_common import environment_metadata, stable_seed, write_
 ROOT_SEED = 20261229
 PROBLEMS = {"monthly-K100": ("monthly-K100", 100.), "stress-52": ("stress-52", 100.), "B-100": ("B", 100.),
             "B-80": ("B", 80.), "C-100": ("C", 100.), "C-80": ("C", 80.)}
-BUDGETS = tuple(2**k for k in (10, 12, 14, 16, 18))
+BUDGETS = tuple(2**k for k in (10, 12, 14, 16))
 METHODS = (*SIMULATIONS, "rqmc")
 POINT_SETS = 8
 RUNS = 32                                                                # of each method at each budget
