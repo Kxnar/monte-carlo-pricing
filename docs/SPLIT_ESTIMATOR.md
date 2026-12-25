@@ -1,6 +1,6 @@
 # Splitting an Asian put into a known part and a small remainder
 
-The usual way to price an arithmetic Asian option by simulation is to use the geometric Asian option as a control variate. This note explains how much that can gain and where the gain ends, and derives a better use of the same information. The code is in `mcpricing/conditioning.py`. The measurements are in `results/split-v1`.
+The usual way to price an arithmetic Asian option by simulation is to use the geometric Asian option as a control variate. This note explains how much that can gain and where the gain ends, and derives a better use of the same information. The code is in `mcpricing/conditioning.py`. The measurements are in [`results/split-v1`](../results/split-v1/FINDINGS.md).
 
 Notation: `A` and `G` are the arithmetic and geometric averages of the stock at the fixings `t_1 < ... < t_m = T`, and `K` is the strike. Discounting is left out of the formulas.
 
@@ -89,6 +89,7 @@ I derived these orders here. A second derivation, made without sight of the code
 
 ## 6. Where it stops working
 
+- **The split without smoothing, in small samples.** If no path lands in the band, the sample variance is zero. The error bar can be trusted only when several dozen paths are expected there. In case C at strike 120 one path in 9,500 reaches it, and a 95% interval from 256 paths holds 2% of the time. Smoothing gives every path a positive value and repairs most of this ([measurements](../results/split-v1/FINDINGS.md)).
 - **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.
 - **Long maturities.** `V` grows with `T`, the band widens and the gain falls.
 - **When a deterministic price is available.** The recursions of [REFERENCE_PRICES.md](REFERENCE_PRICES.md) overtake any simulation once a small enough error is wanted. Under GBM they win at every error level.

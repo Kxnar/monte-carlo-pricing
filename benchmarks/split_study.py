@@ -234,8 +234,7 @@ def coverage(case):
     low, high = np.mean(gap+1.96*errors < 0, axis=0), np.mean(gap-1.96*errors > 0, axis=0)
     return dict(strikes=problem.strikes, methods=METHODS[3:], sample_sizes=sizes, repeats=REPEATS,
                 coverage=1-low-high, interval_below_price=low, interval_above_price=high,
-                rmse=np.sqrt(np.mean(gap**2, axis=0)), mean_standard_error=errors.mean(axis=0),
-                estimates=means, standard_errors=errors)
+                rmse=np.sqrt(np.mean(gap**2, axis=0)), mean_standard_error=errors.mean(axis=0))
 
 
 def law():
@@ -299,23 +298,26 @@ def table(folder):
     print(f"\n(mean - reference) / standard error: {len(zs)} values, largest {abs(zs).max():.2f}, "
           f"{np.sum(abs(zs) > 1.96)} beyond 1.96")
 
-    print("\nBias of smooth at 1 step per fixing interval: difference from the reference (standard error)")
-    head("Case", "K", *SCHEMES)
-    for case in HESTON:
-        r = load("bias", case)
-        for k, strike in enumerate(r["strikes"]):
-            cells = [(s["difference"][k][-1], s["standard_error"][k][-1]) for s in (r["schemes"][x] for x in SCHEMES)]
-            print(f"| {case} | {strike:.0f} | "+" | ".join(f"{d:.1e} ({e:.1e})" for d, e in cells)+" |")
+    for title, value, error in (
+            ("Bias of smooth at 1 step per month: difference from the reference", "difference", "standard_error"),
+            ("The same prices minus those at 4 steps per month on common noise", "change_from_finest", "change_error")):
+        print(f"\n{title} (standard error)")
+        head("Case", "K", *SCHEMES)
+        for case in HESTON:
+            r = load("bias", case)
+            for k, strike in enumerate(r["strikes"]):
+                cells = [(s[value][k][-1], s[error][k][-1]) for s in (r["schemes"][x] for x in SCHEMES)]
+                print(f"| {case} | {strike:.0f} | "+" | ".join(f"{d:.1e} ({e:.1e})" for d, e in cells)+" |")
 
     print("\nCoverage of nominal 95% intervals, in percent, by number of paths")
     sizes = SAMPLE_SIZES["A"]
-    head("Case", "K", *(f"{m} {n}" for m in METHODS[3:] for n in sizes))
+    head("Case", "K", *(f"{m} {n}" for m in METHODS[3:] for n in sizes), "paths in the band per 10,000")
     for case in CASES:
-        r = load("coverage", case)
+        r, share = load("coverage", case), load("band", case)["share"]
         for k, strike in enumerate(r["strikes"]):
             cells = [f"{100*c:.1f}" if n in r["sample_sizes"] else "" for m in r["coverage"][k]
                      for n, c in zip(sizes, m+[0]*(len(sizes)-len(m)))]
-            print(f"| {case} | {strike:.0f} | "+" | ".join(cells)+" |")
+            print(f"| {case} | {strike:.0f} | "+" | ".join(cells)+f" | {1e4*share[k]:.3g} |")
 
 
 def main():

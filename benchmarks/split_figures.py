@@ -4,6 +4,7 @@
 
 DIR/law.svg        gains of the three estimators against sigma^2 T, predicted and simulated
 DIR/variance.svg   variance per path against plain Monte Carlo, every case and strike
+DIR/coverage.svg   how often a 95% interval holds, against the expected number of paths in the band
 DIR/frontier.svg   error against seconds, set-up included. The three-control and unsmoothed
                    split estimators are left out for legibility; `frontier.py table` prints them.
 """
@@ -75,6 +76,26 @@ def variance(folder):
     finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")], folder/"variance.svg")
 
 
+def coverage(folder):
+    hits, rates = [], []
+    for case in CASES:
+        band, data = load(folder/f"band-{case}.json"), load(folder/f"coverage-{case}.json")
+        for share, (split, smooth) in zip(band["share"], data["coverage"]):
+            hits += [share*n for n in data["sample_sizes"]]
+            rates += [(100*a, 100*b) for a, b in zip(split, smooth)]
+    figure, axis = plt.subplots(figsize=(6.6, 4))
+    axis.axhline(95, color="#666666", lw=1, ls="--")
+    for method, values in zip(("split", "smooth"), np.array(rates).T):
+        colour, marker, _ = LINES[method]
+        axis.semilogx(hits, values, marker, color=colour, ms=7, markeredgecolor="white", markeredgewidth=1)
+    axis.minorticks_off()
+    axis.set_ylim(0, 102)
+    axis.set_title("How often a nominal 95% interval contains the price", loc="left", fontsize=10)
+    axis.set_xlabel("expected number of simulated paths in the band G < K < A")
+    axis.set_ylabel("coverage, % of 1,000 repeats")
+    finish(figure, [handle(m, ls="") for m in ("split", "smooth")], folder/"coverage.svg")
+
+
 def frontier(folder):
     figure, axes = plt.subplots(2, 3, figsize=(10, 6.2), sharex=True, sharey=True)
     shown = ("plain", "geometric", "smooth", "rqmc", "recursion")
@@ -105,6 +126,7 @@ def main():
     if args.split:
         law(args.split)
         variance(args.split)
+        coverage(args.split)
     if args.frontier:
         frontier(args.frontier)
 
