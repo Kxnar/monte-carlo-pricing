@@ -46,7 +46,7 @@ By the reflection principle for Brownian motion with drift $\nu = r - q - \frac{
 
 ## 2. Monte Carlo estimators of price, delta and vega
 
-Every estimator in `mcpricing/barrier.py` estimates $(V, \Delta, \mathcal{V})$ from $n$ independent observations (one simulated path or CRN path tuple per observation) and reports IID sample standard errors. Wall-clock comparisons count actual execution seconds under `bench.lock` alongside path and step evaluations; pilot tuning costs are tracked separately on disjoint random streams.
+Every estimator in `mcpricing/barrier.py` estimates $(V, \Delta, \mathcal{V})$ from $n$ independent observations (one simulated path or CRN path tuple per observation) and reports IID sample standard errors. Efficiency comparisons use variance per path times CPU seconds per path, timed while holding `bench.lock`; path and step evaluations are reported as well; pilot tuning costs are tracked separately on disjoint random streams.
 
 ### (a) Naive pathwise (`estimate_naive_pathwise`) — biased
 

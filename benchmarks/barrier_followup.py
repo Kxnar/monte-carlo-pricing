@@ -154,6 +154,12 @@ def timings(folder):
     print(f"{len(rows)} timings, machine load {100.0 * (1.0 - idle / total):.0f}%")
 
 
+def ratio_of_means(a, b):
+    """mean(a) / mean(b) for independent samples, with its delta-method standard error."""
+    ratio = a.mean() / b.mean()
+    return ratio, ratio * math.sqrt(sum(v.var(ddof=1) / len(v) / v.mean() ** 2 for v in (a, b)))
+
+
 def gains():
     wall, cpu = {}, {}
     for r in read(V2 / "timings.csv"):
@@ -162,9 +168,9 @@ def gains():
         cpu.setdefault(key, []).append(float(r["cpu_seconds"]))
 
     def cost(top, bottom):
-        """Cost ratio: CPU seconds averaged over rounds, then quartiles of the paired wall ratios."""
-        ratios = np.array(wall[top]) / np.array(wall[bottom])
-        return (np.mean(cpu[top]) / np.mean(cpu[bottom]), *np.percentile(ratios, (25, 50, 75)))
+        """Ratio of mean CPU seconds, its standard error over rounds, quartiles of paired wall ratios."""
+        quartiles = np.percentile(np.array(wall[top]) / np.array(wall[bottom]), (25, 50, 75))
+        return (*ratio_of_means(np.array(cpu[top]), np.array(cpu[bottom])), *quartiles)
 
     path_variance = {}
     for t in read(V1 / "trials.csv"):
@@ -177,27 +183,32 @@ def gains():
             for method in SURVIVAL:
                 # Mean of 40 independent sample variances, with its standard error.
                 a, b = (np.array(path_variance[case, name, metric]) for name in ("likelihood_ratio", method))
-                ratio = a.mean() / b.mean()
-                error = ratio * math.sqrt(sum(v.var(ddof=1) / len(v) / v.mean() ** 2 for v in (a, b)))
+                ratio, error = ratio_of_means(a, b)
                 keys = [(case, name, "AS 241") for name in (method, "likelihood_ratio")]
-                cpu_ratio, q1, median, q3 = cost(*keys)
+                cpu_ratio, cpu_error, q1, median, q3 = cost(*keys)
+                gain = ratio / cpu_ratio
                 rows.append(dict(
                     case_id=case, metric=metric, method=method, lr_path_variance=a.mean(),
                     path_variance=b.mean(), variance_ratio=ratio, variance_ratio_se=error,
                     cpu_seconds=np.mean(cpu[keys[0]]), lr_cpu_seconds=np.mean(cpu[keys[1]]),
-                    cpu_cost_ratio=cpu_ratio, wall_cost_ratio_q1=q1, wall_cost_ratio_median=median,
-                    wall_cost_ratio_q3=q3, gain_per_cpu_second=ratio / cpu_ratio,
-                    gain_per_cpu_second_se_from_variance=error / cpu_ratio, gain_per_wall_second=ratio / median))
+                    cpu_cost_ratio=cpu_ratio, cpu_cost_ratio_se=cpu_error, wall_cost_ratio_q1=q1,
+                    wall_cost_ratio_median=median, wall_cost_ratio_q3=q3, gain_per_cpu_second=gain,
+                    gain_per_cpu_second_se=gain * math.hypot(error / ratio, cpu_error / cpu_ratio),
+                    gain_per_wall_second=ratio / median))
     write(V2, "gains", rows)
     for case in map(case_id, ACKLAM_CASES):
         for method in SURVIVAL:
-            ratio, q1, median, q3 = cost((case, method, "AS 241"), (case, method, "Acklam"))
-            print(f"{case} {method}: AS 241 / Acklam CPU {ratio:.3f}, wall {median:.3f} [{q1:.3f}, {q3:.3f}]")
+            ratio, error, q1, median, q3 = cost((case, method, "AS 241"), (case, method, "Acklam"))
+            print(f"{case} {method}: AS 241 / Acklam CPU {ratio:.3f} +- {error:.3f}, "
+                  f"wall {median:.3f} [{q1:.3f}, {q3:.3f}]")
     for metric in ("delta", "vega"):
         for method in SURVIVAL:
-            g = [r["gain_per_cpu_second"] for r in rows if r["metric"] == metric and r["method"] == method]
-            print(f"{metric} {method}: beats LR per CPU second on {sum(x > 1 for x in g)}/32, "
-                  f"median {np.median(g):.2f}, range {min(g):.2f} to {max(g):.2f}")
+            part = [r for r in rows if r["metric"] == metric and r["method"] == method]
+            g, se = (np.array([r[k] for r in part]) for k in ("gain_per_cpu_second", "gain_per_cpu_second_se"))
+            print(f"{metric} {method}: gain per CPU second over LR median {np.median(g):.2f}, range {g.min():.2f} to "
+                  f"{g.max():.2f}; more than two standard errors above 1 on {sum(g > 1 + 2 * se)}, below on "
+                  f"{sum(g < 1 - 2 * se)}, undecided",
+                  *(r["case_id"] for r, x, e in zip(part, g, se) if abs(x - 1) <= 2 * e))
 
 
 if __name__ == "__main__":
