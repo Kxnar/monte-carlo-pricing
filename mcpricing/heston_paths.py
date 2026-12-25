@@ -117,13 +117,16 @@ def _trapezoid(model, path, h):
     return J-0.5*area, area
 
 
-def return_moments(model, fixing_times, step_counts, n_paths, rng, scheme):
+def return_moments(model, fixing_times, step_counts, n_paths, rng, scheme, normals=None):
     """Yield (mean, sd) of each log-return between fixings, given the variance path.
 
     Both have shape (len(step_counts), n_paths). Given the whole variance path the
     returns are independent normals with these moments. ``step_counts``: steps per
     fixing interval, finest first, each dividing the one before; all grids are
     driven by the same variance noise. Only one interval is held in memory.
+
+    ``normals``, shape (fixings, finest steps, n_paths), replaces the variance noise of the
+    euler and qe schemes, for instance by Sobol' points; ``rng`` is then not used.
     """
     if scheme not in SCHEMES:
         raise ValueError(f"Scheme must be one of {SCHEMES}.")
@@ -134,20 +137,22 @@ def return_moments(model, fixing_times, step_counts, n_paths, rng, scheme):
     finest, levels = counts[0], len(counts)
     v = np.full((levels, n_paths), model.v0)
     advance = {"euler": _euler, "qe": _qe}.get(scheme)
-    for gap in np.diff(times, prepend=0.0):
+    if normals is not None and (scheme == "exact" or np.shape(normals) != (len(times), finest, n_paths)):
+        raise ValueError("Supplied normals need the euler or qe scheme and shape (fixings, steps, paths).")
+    for k, gap in enumerate(np.diff(times, prepend=0.0)):
         if scheme == "exact":
             path = exact_variance(model, v[0], gap/finest, finest, rng)
             v[0] = path[-1]
         else:
-            normals = rng.standard_normal((finest, n_paths))
+            noise = rng.standard_normal((finest, n_paths)) if normals is None else normals[k]
         mean, sd = np.empty((levels, n_paths)), np.empty((levels, n_paths))
         for i, n in enumerate(counts):
             stride = finest//n
             if scheme == "exact":
                 drift, area = _trapezoid(model, path[::stride], gap/n)
             else:
-                grouped = normals if stride == 1 else \
-                    normals.reshape(n, stride, n_paths).sum(axis=1)/math.sqrt(stride)
+                grouped = noise if stride == 1 else \
+                    noise.reshape(n, stride, n_paths).sum(axis=1)/math.sqrt(stride)
                 v[i], drift, area = advance(model, v[i], gap/n, grouped)
             mean[i] = (model.rate-model.dividend)*gap+drift
             sd[i] = np.sqrt((1-model.rho**2)*area)
