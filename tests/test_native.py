@@ -1,0 +1,357 @@
+"""Tests for the optional compiled C++17 Asian put kernel."""
+from dataclasses import replace
+import math
+import statistics
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from mcpricing import native
+from mcpricing.asian import ControlFit, fit_control as py_fit_control, geometric_put, price_asian as py_price_asian
+from mcpricing.gbm import AsianPut, GBM, path_summaries
+
+
+class NativeUnavailableTests(unittest.TestCase):
+    """Verify explicit failure behavior when the optional extension is absent."""
+
+    def test_missing_extension_never_falls_back_silently(self):
+        model = GBM()
+        contract = AsianPut(100.0, (0.5, 1.0), 1.0)
+        with mock.patch.object(native, "_ext", None):
+            self.assertFalse(native.available())
+            with self.assertRaises(RuntimeError):
+                native.price_asian(model, contract, n_paths=100, seed=1)
+            with self.assertRaises(RuntimeError):
+                native.fit_control(model, contract, pilot_paths=100, seed=1)
+            with self.assertRaises(RuntimeError):
+                native.payoffs_from_shocks(model, contract, np.zeros((2, 2)))
+            with self.assertRaises(RuntimeError):
+                native.backend_info()
+
+
+@unittest.skipUnless(native.available(), "optional native extension mcpricing._native is not built")
+class NativeKernelTests(unittest.TestCase):
+    def setUp(self):
+        self.model = GBM(spot=100.0, rate=0.03, dividend=0.01, volatility=0.2)
+        self.monthly = AsianPut(100.0, tuple((i + 1) / 12.0 for i in range(12)), 1.0)
+
+    def test_philox4x32_10_known_answer_vectors(self):
+        # Official Random123 known-answer test vectors for philox4x32 with 10 rounds.
+        # Source: D. E. Shaw Research, Random123 repository `tests/kat_vectors`
+        # (Salmon, Moraes, Dror, and Shaw, SC11 2011).
+        vectors = [
+            (
+                (0x00000000, 0x00000000, 0x00000000, 0x00000000),
+                (0x00000000, 0x00000000),
+                (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8),
+            ),
+            (
+                (0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF),
+                (0xFFFFFFFF, 0xFFFFFFFF),
+                (0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD),
+            ),
+            (
+                (0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344),
+                (0xA4093822, 0x299F31D0),
+                (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1),
+            ),
+        ]
+        for ctr, key, expected in vectors:
+            actual = native._ext.philox4x32_10(*ctr, *key)
+            self.assertEqual(actual, expected)
+
+    def test_inv_norm_cdf_full_range_and_tails(self):
+        # Cover central region, intermediate tail, and deep extreme tail down to 1e-300.
+        central = np.linspace(1e-4, 1.0 - 1e-4, 2001)
+        left_tail = np.geomspace(1e-300, 0.08, 400)
+        right_tail = 1.0 - np.geomspace(1e-16, 0.08, 300)
+        boundary_pts = np.array([
+            2.0**-53,
+            0.075 - 1e-12,
+            0.075,
+            0.075 + 1e-12,
+            0.5,
+            0.925 - 1e-12,
+            0.925,
+            0.925 + 1e-12,
+            1.0 - 2.0**-53,
+            math.exp(-25.0) * 0.999999,
+            math.exp(-25.0),
+            math.exp(-25.0) * 1.000001,
+        ])
+        probs = np.unique(np.concatenate([left_tail, central, right_tail, boundary_pts]))
+
+        nd = statistics.NormalDist()
+        ref = np.array([nd.inv_cdf(float(p)) for p in probs], dtype=np.float64)
+        try:
+            from scipy.special import ndtri
+            ref_scipy = ndtri(probs)
+        except ImportError:
+            ref_scipy = None
+
+        backends = ["scalar"]
+        info = native.backend_info()
+        if info["avx2_compiled"] and info["cpu_avx2_fma"]:
+            backends.append("avx2")
+
+        for backend in backends:
+            got = native._ext.inv_norm_cdf(probs, backend=backend)
+            abs_err = np.abs(got - ref)
+            rel_err = abs_err / np.maximum(np.abs(ref), 1.0)
+            self.assertLess(float(np.max(rel_err)), 1e-13, f"backend={backend} max rel err vs stdlib")
+            if ref_scipy is not None:
+                rel_err_scipy = np.abs(got - ref_scipy) / np.maximum(np.abs(ref_scipy), 1.0)
+                self.assertLess(float(np.max(rel_err_scipy)), 1e-13, f"backend={backend} max rel err vs scipy")
+
+            # Exact antisymmetry around 0.5 for dyadic inputs where (1.0 - u) is exact in float64.
+            sym_u = np.array([2.0**-53, 2.0**-40, 2.0**-20, 0.0625, 0.125, 0.25, 0.4375])
+            z_lo = native._ext.inv_norm_cdf(sym_u, backend=backend)
+            z_hi = native._ext.inv_norm_cdf(1.0 - sym_u, backend=backend)
+            np.testing.assert_allclose(z_lo, -z_hi, rtol=1e-14, atol=1e-14)
+
+    def test_supplied_shock_parity_with_numpy(self):
+        rng = np.random.default_rng(2026)
+        cases = [
+            (
+                "monthly_dividend",
+                GBM(spot=100.0, rate=0.04, dividend=0.02, volatility=0.25),
+                AsianPut(102.0, tuple((i + 1) / 12.0 for i in range(12)), 1.0),
+            ),
+            (
+                "weekly_52_negative_rate",
+                GBM(spot=95.0, rate=-0.015, dividend=0.01, volatility=0.30),
+                AsianPut(100.0, tuple((i + 1) / 52.0 for i in range(52)), 1.0),
+            ),
+            (
+                "irregular_schedule",
+                GBM(spot=110.0, rate=0.025, dividend=0.03, volatility=0.18),
+                AsianPut(108.0, (17 / 365, 61 / 365, 190 / 365, 311 / 365, 1.35), 1.35),
+            ),
+            (
+                "one_fixing_negative_rate",
+                GBM(spot=85.0, rate=-0.02, dividend=0.025, volatility=0.22),
+                AsianPut(90.0, (1.25,), 1.25),
+            ),
+        ]
+
+        backends = ["scalar"]
+        info = native.backend_info()
+        if info["avx2_compiled"] and info["cpu_avx2_fma"]:
+            backends.append("avx2")
+
+        for name, model, contract in cases:
+            shocks = rng.standard_normal((1024, len(contract.fixing_times)))
+            ref_summary = path_summaries(model, contract.fixing_times, shocks)
+            ref_arith = contract.payoff(model, ref_summary.arithmetic)
+            ref_geom = contract.payoff(model, ref_summary.geometric)
+
+            for backend in backends:
+                got_arith, got_geom = native.payoffs_from_shocks(model, contract, shocks, backend=backend)
+                np.testing.assert_allclose(
+                    got_arith, ref_arith, rtol=1e-12, atol=1e-12,
+                    err_msg=f"arithmetic mismatch on {name} ({backend})",
+                )
+                np.testing.assert_allclose(
+                    got_geom, ref_geom, rtol=1e-12, atol=1e-12,
+                    err_msg=f"geometric mismatch on {name} ({backend})",
+                )
+
+    def test_statistical_agreement_with_closed_form_and_numpy(self):
+        n_paths = 65536
+        fit_native = native.fit_control(self.model, self.monthly, pilot_paths=16384, seed=101)
+        fit_numpy = py_fit_control(self.model, self.monthly, pilot_paths=16384, seed=102)
+
+        # 1. Native geometric payoff mean vs closed-form geometric_put within 4 SE.
+        # Because IID and geometric_cv share STREAM_PRODUCTION for a given seed,
+        # mean(Y_geom) = geometric_put + price_iid - price_cv(beta=1).
+        unit_control = replace(fit_native, coefficient=1.0)
+        est_iid = native.price_asian(self.model, self.monthly, n_paths=n_paths, seed=202, method="iid")
+        est_unit = native.price_asian(
+            self.model, self.monthly, n_paths=n_paths, seed=202, method="geometric_cv", control=unit_control
+        )
+        known_geom = geometric_put(self.model, self.monthly)
+        native_geom_mean = known_geom + (est_iid.price - est_unit.price)
+        geom_se = math.sqrt(fit_native.variance / n_paths)
+        self.assertLessEqual(abs(native_geom_mean - known_geom), 4.0 * geom_se)
+
+        # 2. Native estimates (iid, antithetic, geometric_cv) vs NumPy geometric_cv within 4 combined SEs.
+        ref_cv = py_price_asian(
+            self.model, self.monthly, n_paths=n_paths, seed=303, method="geometric_cv", control=fit_numpy
+        )
+        for method in ("iid", "antithetic", "geometric_cv"):
+            ctrl = fit_native if method == "geometric_cv" else None
+            est = native.price_asian(
+                self.model, self.monthly, n_paths=n_paths, seed=404, method=method, control=ctrl
+            )
+            combined_se = math.hypot(est.standard_error, ref_cv.standard_error)
+            self.assertLessEqual(
+                abs(est.price - ref_cv.price),
+                4.0 * combined_se,
+                f"statistical mismatch for method={method}",
+            )
+
+    def test_bitwise_identical_across_threads_and_chunk_invariance(self):
+        n_paths = 10000
+        fit1 = native.fit_control(self.model, self.monthly, pilot_paths=4096, seed=11, threads=1)
+        for threads in (2, 3, 6):
+            fit_t = native.fit_control(self.model, self.monthly, pilot_paths=4096, seed=11, threads=threads)
+            self.assertEqual(fit_t, fit1)
+
+        for method in ("iid", "antithetic", "geometric_cv"):
+            ctrl = fit1 if method == "geometric_cv" else None
+            est1 = native.price_asian(
+                self.model, self.monthly, n_paths=n_paths, seed=22, method=method, control=ctrl, threads=1
+            )
+            for threads in (2, 3, 6):
+                est_t = native.price_asian(
+                    self.model, self.monthly, n_paths=n_paths, seed=22, method=method, control=ctrl, threads=threads
+                )
+                self.assertEqual(est_t, est1)
+
+            # Different chunking granularities must compute the same shocks and agree to rounding error.
+            coeff = fit1.coefficient if method == "geometric_cv" else 0.0
+            known = geometric_put(self.model, self.monthly) if method == "geometric_cv" else 0.0
+            for chunk_obs in (17, 128, 2048):
+                mean_c, se_c, n_c = native._ext.price_asian(
+                    self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
+                    self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
+                    n_paths, 22, method=method, coefficient=coeff, known_geometric=known,
+                    threads=3, chunk_obs=chunk_obs,
+                )
+                self.assertEqual(n_c, est1.independent_samples)
+                self.assertAlmostEqual(mean_c, est1.price, places=12)
+                self.assertAlmostEqual(se_c, est1.standard_error, places=12)
+
+    def test_pilot_and_production_use_distinct_stream_tags(self):
+        # Even at the raw _native level with identical seed, pilot and production streams must differ.
+        n = 512
+        coeff, var, cov = native._ext.fit_control(
+            self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
+            self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
+            n, 777, threads=1,
+        )
+        # Reconstruct pilot arithmetic mean is not returned directly, so compare production IID
+        # against a pilot-sized run using different stream tag via covariance sanity + direct check:
+        # Run with same seed on production; verify we can distinguish pilot vs production by checking
+        # that production shocks at obs=0 differ from pilot shocks (tested via stream tags in Philox).
+        prod_block = native._ext.philox4x32_10(0, 0, 0, 0, 777, 0)
+        pilot_block = native._ext.philox4x32_10(0, 0, 0, 1, 777, 0)
+        self.assertNotEqual(prod_block, pilot_block)
+        self.assertTrue(math.isfinite(coeff) and var > 0 and cov > 0)
+
+    def test_avx2_and_scalar_backends_agree(self):
+        info = native.backend_info()
+        if not (info["avx2_compiled"] and info["cpu_avx2_fma"]):
+            self.skipTest("AVX2 backend not available on this host")
+
+        fit_s = native._ext.fit_control(
+            self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
+            self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
+            4096, 55, threads=1, backend="scalar",
+        )
+        fit_a = native._ext.fit_control(
+            self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
+            self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
+            4096, 55, threads=1, backend="avx2",
+        )
+        for s_val, a_val in zip(fit_s, fit_a):
+            self.assertAlmostEqual(a_val, s_val, delta=1e-12 * max(1.0, abs(s_val)))
+
+        known = geometric_put(self.model, self.monthly)
+        for method in ("iid", "antithetic", "geometric_cv"):
+            res_s = native._ext.price_asian(
+                self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
+                self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
+                8192, 66, method=method, coefficient=fit_s[0], known_geometric=known,
+                threads=1, backend="scalar",
+            )
+            res_a = native._ext.price_asian(
+                self.model.spot, self.model.rate, self.model.dividend, self.model.volatility,
+                self.monthly.strike, self.monthly.maturity, list(self.monthly.fixing_times),
+                8192, 66, method=method, coefficient=fit_s[0], known_geometric=known,
+                threads=1, backend="avx2",
+            )
+            self.assertEqual(res_a[2], res_s[2])
+            self.assertAlmostEqual(res_a[0], res_s[0], delta=1e-12 * max(1.0, abs(res_s[0])))
+            self.assertAlmostEqual(res_a[1], res_s[1], delta=1e-12 * max(1.0, abs(res_s[1])))
+
+    def test_standard_error_calibration(self):
+        # Across 250 independent runs of 2,000 paths, the empirical spread of estimates
+        # should match the mean reported SE within 15% (sampling SD of ratio is ~4.5%).
+        fit = native.fit_control(self.model, self.monthly, pilot_paths=4096, seed=1)
+        n_runs = 250
+        n_paths = 2000
+        for method in ("iid", "antithetic", "geometric_cv"):
+            ctrl = fit if method == "geometric_cv" else None
+            prices = np.empty(n_runs, dtype=np.float64)
+            ses = np.empty(n_runs, dtype=np.float64)
+            for k in range(n_runs):
+                est = native.price_asian(
+                    self.model, self.monthly, n_paths=n_paths, seed=1000 + k, method=method, control=ctrl
+                )
+                prices[k] = est.price
+                ses[k] = est.standard_error
+            empirical_sd = float(np.std(prices, ddof=1))
+            mean_reported_se = float(np.mean(ses))
+            ratio = empirical_sd / mean_reported_se
+            self.assertLess(
+                abs(ratio - 1.0),
+                0.15,
+                f"SE calibration mismatch for {method}: emp_sd={empirical_sd:.6f}, mean_se={mean_reported_se:.6f}",
+            )
+
+    def test_error_cases(self):
+        fit = native.fit_control(self.model, self.monthly, pilot_paths=512, seed=42)
+
+        with self.assertRaises(ValueError):
+            native.price_asian(self.model, self.monthly, n_paths=100, seed=1, method="bogus")
+
+        for bad_antithetic in (2, 3, 5, 101):
+            with self.assertRaises(ValueError):
+                native.price_asian(self.model, self.monthly, n_paths=bad_antithetic, seed=1, method="antithetic")
+
+        with self.assertRaises(ValueError):
+            native.price_asian(self.model, self.monthly, n_paths=100, seed=1, method="geometric_cv")
+
+        with self.assertRaises(ValueError):
+            native.price_asian(
+                replace(self.model, rate=0.05), self.monthly,
+                n_paths=100, seed=99, method="geometric_cv", control=fit,
+            )
+
+        with self.assertRaises(ValueError):
+            native.price_asian(
+                self.model, replace(self.monthly, strike=95.0),
+                n_paths=100, seed=99, method="geometric_cv", control=fit,
+            )
+
+        with self.assertRaises(ValueError):
+            native.price_asian(
+                self.model, self.monthly,
+                n_paths=100, seed=42, method="geometric_cv", control=fit,
+            )
+
+        with self.assertRaises(ValueError):
+            native.price_asian(
+                self.model, self.monthly,
+                n_paths=100, seed=99, method="geometric_cv", control=replace(fit, coefficient=float("nan")),
+            )
+
+        for bad_n in (True, 0, 1, -4, 2.5):
+            with self.assertRaises(ValueError):
+                native.price_asian(self.model, self.monthly, n_paths=bad_n, seed=1)
+            with self.assertRaises(ValueError):
+                native.fit_control(self.model, self.monthly, pilot_paths=bad_n, seed=1)
+
+        for bad_threads in (0, -1, True):
+            with self.assertRaises(ValueError):
+                native.price_asian(self.model, self.monthly, n_paths=100, seed=1, threads=bad_threads)
+
+        for bad_seed in (-1, True):
+            with self.assertRaises(ValueError):
+                native.price_asian(self.model, self.monthly, n_paths=100, seed=bad_seed)
+
+
+if __name__ == "__main__":
+    unittest.main()

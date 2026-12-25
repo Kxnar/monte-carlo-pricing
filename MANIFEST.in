@@ -1,0 +1,2 @@
+include native/*.hpp
+include native/*.cpp
