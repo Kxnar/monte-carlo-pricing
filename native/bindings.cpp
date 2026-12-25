@@ -174,4 +174,24 @@ PYBIND11_MODULE(_native, m) {
         py::arg("spot"), py::arg("rate"), py::arg("dividend"), py::arg("volatility"),
         py::arg("strike"), py::arg("maturity"), py::arg("fixing_times"),
         py::arg("shocks"), py::arg("backend") = "auto");
+
+    m.def(
+        "benchmark_stages",
+        [](uint64_t n_paths, size_t n_fixings, uint64_t seed,
+           const std::string& stage, const std::string& backend) {
+            int stage_id = 0;
+            if (stage == "philox") stage_id = 0;
+            else if (stage == "philox_invnorm") stage_id = 1;
+            else if (stage == "exp") stage_id = 2;
+            else throw std::invalid_argument("stage must be philox, philox_invnorm or exp.");
+            const auto be = parse_backend(backend);
+            double sink = 0.0;
+            {
+                py::gil_scoped_release release;
+                sink = mcpricing::benchmark_stages_native(n_paths, n_fixings, seed, stage_id, be);
+            }
+            return sink;
+        },
+        py::arg("n_paths"), py::arg("n_fixings"), py::arg("seed"),
+        py::arg("stage"), py::arg("backend") = "auto");
 }

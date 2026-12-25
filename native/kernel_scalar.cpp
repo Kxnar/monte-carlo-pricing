@@ -37,15 +37,18 @@ PrecomputedSchedule build_schedule(
     const double drift = rate - dividend - 0.5 * volatility * volatility;
     const double log_spot = std::log(spot);
     double prev = 0.0;
+    double max_abs_drift_t = 0.0;
     for (size_t j = 0; j < s.n_fixings; ++j) {
         const double t = fixing_times[j];
         const double dt = t - prev;
         s.drift_dt[j] = drift * dt;
         s.vol_sqrt_dt[j] = volatility * std::sqrt(dt);
-        s.det_level[j] = spot * std::exp(drift * t);
+        max_abs_drift_t = std::max(max_abs_drift_t, std::fabs(drift * t));
+        s.det_level[j] = std::exp(drift * t);
         s.log_drift_t[j] = log_spot + drift * t;
         prev = t;
     }
+    s.safe_antithetic_recip = (max_abs_drift_t < 300.0) && (volatility * std::sqrt(maturity) < 30.0);
     return s;
 }
 
@@ -322,6 +325,43 @@ void inv_norm_cdf_array_scalar(const double* in_u, double* out_z, size_t n) {
     }
 }
 
+double benchmark_stages_scalar(
+    uint64_t n_paths, size_t n_fixings, uint64_t seed, int stage) {
+    const uint32_t k0 = static_cast<uint32_t>(seed);
+    const uint32_t k1 = static_cast<uint32_t>(seed >> 32);
+    double sink = 0.0;
+    if (stage == 0) {
+        for (uint64_t obs = 0; obs < n_paths; ++obs) {
+            const uint32_t c0 = static_cast<uint32_t>(obs);
+            const uint32_t c1 = static_cast<uint32_t>(obs >> 32);
+            for (size_t j = 0; j < n_fixings; j += 2) {
+                const auto r = philox4x32_10(c0, c1, static_cast<uint32_t>(j >> 1), STREAM_PRODUCTION, k0, k1);
+                sink += u32_pair_to_uniform01(r[0], r[1]);
+                if (j + 1 < n_fixings) sink += u32_pair_to_uniform01(r[2], r[3]);
+            }
+        }
+    } else if (stage == 1) {
+        for (uint64_t obs = 0; obs < n_paths; ++obs) {
+            const uint32_t c0 = static_cast<uint32_t>(obs);
+            const uint32_t c1 = static_cast<uint32_t>(obs >> 32);
+            for (size_t j = 0; j < n_fixings; j += 2) {
+                const auto r = philox4x32_10(c0, c1, static_cast<uint32_t>(j >> 1), STREAM_PRODUCTION, k0, k1);
+                sink += inv_norm_cdf_scalar(u32_pair_to_uniform01(r[0], r[1]));
+                if (j + 1 < n_fixings) sink += inv_norm_cdf_scalar(u32_pair_to_uniform01(r[2], r[3]));
+            }
+        }
+    } else {
+        for (uint64_t obs = 0; obs < n_paths; ++obs) {
+            double x = -0.3 + 0.6 * static_cast<double>(obs & 1023) / 1024.0;
+            for (size_t j = 0; j < n_fixings; ++j) {
+                sink += std::exp(x);
+                x += 0.001;
+            }
+        }
+    }
+    return sink;
+}
+
 EstimateResult price_asian_native(
     const PrecomputedSchedule& sched, Method method,
     uint64_t n_paths, uint64_t seed,
@@ -453,6 +493,17 @@ void inv_norm_cdf_array_native(
     }
 #endif
     inv_norm_cdf_array_scalar(in_u, out_z, n);
+}
+
+double benchmark_stages_native(
+    uint64_t n_paths, size_t n_fixings, uint64_t seed, int stage, Backend backend) {
+    const Backend active = resolve_backend(backend);
+#if defined(MCPRICING_HAS_AVX2_TU) && MCPRICING_HAS_AVX2_TU
+    if (active == Backend::Avx2) {
+        return benchmark_stages_avx2(n_paths, n_fixings, seed, stage);
+    }
+#endif
+    return benchmark_stages_scalar(n_paths, n_fixings, seed, stage);
 }
 
 }  // namespace mcpricing

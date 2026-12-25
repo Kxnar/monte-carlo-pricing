@@ -27,6 +27,7 @@ struct PrecomputedSchedule {
     double inv_m = 0.0;
     double strike_scaled = 0.0;       // strike * m / spot
     double disc_spot_inv_m = 0.0;     // discount * spot / m
+    bool safe_antithetic_recip = true;
     size_t n_fixings = 0;
     std::vector<double> drift_dt;     // (r - q - 0.5 * sigma^2) * dt_j
     std::vector<double> vol_sqrt_dt;  // sigma * sqrt(dt_j)
@@ -118,23 +119,37 @@ void payoffs_from_shocks_scalar(
 
 void inv_norm_cdf_array_scalar(const double* in_u, double* out_z, size_t n);
 
+double benchmark_stages_scalar(
+    uint64_t n_paths, size_t n_fixings, uint64_t seed, int stage);
+
+#if defined(_MSC_VER)
+#define MCPRICING_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MCPRICING_NOINLINE __attribute__((noinline))
+#else
+#define MCPRICING_NOINLINE
+#endif
+
 #if defined(MCPRICING_HAS_AVX2_TU) && MCPRICING_HAS_AVX2_TU
 // AVX2+FMA backend entry points (compiled in separate translation unit).
-ChunkMoments1D run_price_chunk_avx2(
+MCPRICING_NOINLINE ChunkMoments1D run_price_chunk_avx2(
     const PrecomputedSchedule& sched, Method method,
     uint64_t obs_start, uint64_t obs_count,
     uint64_t seed, double coefficient, double known_geometric);
 
-ChunkMoments2D run_pilot_chunk_avx2(
+MCPRICING_NOINLINE ChunkMoments2D run_pilot_chunk_avx2(
     const PrecomputedSchedule& sched,
     uint64_t obs_start, uint64_t obs_count,
     uint64_t seed);
 
-void payoffs_from_shocks_avx2(
+MCPRICING_NOINLINE void payoffs_from_shocks_avx2(
     const PrecomputedSchedule& sched, const double* shocks, size_t n_paths,
     double* out_arith, double* out_geom);
 
-void inv_norm_cdf_array_avx2(const double* in_u, double* out_z, size_t n);
+MCPRICING_NOINLINE void inv_norm_cdf_array_avx2(const double* in_u, double* out_z, size_t n);
+
+MCPRICING_NOINLINE double benchmark_stages_avx2(
+    uint64_t n_paths, size_t n_fixings, uint64_t seed, int stage);
 #endif
 
 // Dispatched multi-threaded entry points.
@@ -155,5 +170,8 @@ void payoffs_from_shocks_native(
 
 void inv_norm_cdf_array_native(
     const double* in_u, double* out_z, size_t n, Backend backend);
+
+double benchmark_stages_native(
+    uint64_t n_paths, size_t n_fixings, uint64_t seed, int stage, Backend backend);
 
 }  // namespace mcpricing
