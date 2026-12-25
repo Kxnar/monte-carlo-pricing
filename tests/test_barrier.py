@@ -297,6 +297,7 @@ class BarrierGreekEstimatorTests(unittest.TestCase):
             (70.0, 100.0, (0.25, 0.5, 0.75, 1.0)),
             (90.0, 110.0, tuple((i + 1) / 12 for i in range(11)) + (1.0,)),
             (88.0, 105.0, (0.2, 0.55, 1.0)),  # non-uniform dates
+            (88.0, 105.0, (0.1, 0.2, 0.55, 1.0)),  # unequal steps between the first and last date
         ]
         for idx, (barrier, strike, times) in enumerate(cases):
             contract = DownAndOutPut(strike=strike, barrier=barrier, monitoring_times=times, maturity=1.0)
@@ -329,6 +330,7 @@ class BarrierGreekEstimatorTests(unittest.TestCase):
             (90.0, 110.0, tuple((i + 1) / 12 for i in range(11)) + (1.0,)),
             (95.0, 110.0, tuple((i + 1) / 12 for i in range(11)) + (1.0,)),
             (88.0, 105.0, (0.15, 0.45, 1.0)),
+            (88.0, 105.0, (0.1, 0.2, 0.55, 1.0)),
         ]
         for idx, (barrier, strike, times) in enumerate(cases):
             contract = DownAndOutPut(strike=strike, barrier=barrier, monitoring_times=times, maturity=1.0)
@@ -341,6 +343,41 @@ class BarrierGreekEstimatorTests(unittest.TestCase):
                     self.assertLess(abs(est.price - ref.price) / est.price_se, 4.0)
                     self.assertLess(abs(est.delta - ref.delta) / est.delta_se, 4.0)
                     self.assertLess(abs(est.vega - ref.vega) / est.vega_se, 4.0)
+
+    def test_survival_greeks_are_derivatives_of_the_price_on_fixed_uniforms(self):
+        # The estimators are differentiable in spot and volatility for fixed uniforms, so their
+        # Greeks must equal the difference quotient of their own price, term for term.
+        contract = DownAndOutPut(110.0, 90.0, (0.1, 0.25, 0.6, 1.0), 1.0)
+        for fn in (estimate_one_step_survival, estimate_oss_conditional):
+            price = lambda spot, vol: fn(GBM(spot, 0.03, 0.01, vol), contract, n_paths=4096, seed=9).price
+            est = fn(self.model, contract, n_paths=4096, seed=9)
+            with self.subTest(method=est.method):
+                delta = (price(100.0 + 1e-3, 0.25) - price(100.0 - 1e-3, 0.25)) / 2e-3
+                vega = (price(100.0, 0.25 + 1e-5) - price(100.0, 0.25 - 1e-5)) / 2e-5
+                self.assertAlmostEqual(est.delta, delta, delta=1e-5)
+                self.assertAlmostEqual(est.vega, vega, delta=1e-3)
+
+    def test_central_fd_estimates_the_difference_quotient(self):
+        # Its expectation is the central difference of the exact price, not the derivative.
+        contract = DownAndOutPut(110.0, 90.0, (0.25, 0.5, 0.75, 1.0), 1.0)
+        exact = lambda spot, vol: barrier_put_reference(GBM(spot, 0.03, 0.01, vol), contract).price
+        est = estimate_central_fd(self.model, contract, n_paths=65536, seed=17, bump_spot=5.0, bump_vol=0.05)
+        delta = (exact(105.0, 0.25) - exact(95.0, 0.25)) / 10.0
+        vega = (exact(100.0, 0.30) - exact(100.0, 0.20)) / 0.10
+        self.assertLess(abs(est.price - exact(100.0, 0.25)), 4.0 * est.price_se)
+        self.assertLess(abs(est.delta - delta), 4.0 * est.delta_se)
+        self.assertLess(abs(est.vega - vega), 4.0 * est.vega_se)
+        self.assertGreater(abs(vega), 20.0 * est.vega_se)  # so a factor of two cannot pass
+
+    def test_block_size_does_not_matter_and_costs_are_counted(self):
+        contract = DownAndOutPut(110.0, 90.0, (0.25, 0.5, 0.75, 1.0), 1.0)
+        for fn, bumps, paths, steps in ((estimate_likelihood_ratio, {}, 1, 1),
+                                        (estimate_central_fd, dict(bump_spot=2.0, bump_vol=0.02), 5, 3)):
+            whole, blocks = (fn(self.model, contract, n_paths=1000, seed=6, block_size=b, **bumps) for b in (1000, 300))
+            for name in ("price", "price_se", "delta", "delta_se", "vega", "vega_se"):
+                self.assertAlmostEqual(getattr(whole, name), getattr(blocks, name), delta=1e-12)
+            # Central differences: 5 payoffs per observation, but only 3 simulated paths of 4 steps.
+            self.assertEqual((whole.path_evaluations, whole.step_evaluations), (paths * 1000, steps * 4000))
 
     def test_oss_conditional_exact_at_m1_and_reduces_variance(self):
         c1 = DownAndOutPut(strike=110.0, barrier=85.0, monitoring_times=(1.0,), maturity=1.0)
