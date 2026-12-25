@@ -88,6 +88,8 @@ Following Glasserman and Staum (2001), at each step $i = 1, \dots, m$ we conditi
 
 $$\Phi(-Z_i) = U_i \Phi(-a_i), \qquad X_i = X_{i-1} + \mu_i + s_i Z_i, \qquad W_m = \prod_{i=1}^m p_i = e^{L_m}.$$
 
+In code this is `Z = -norm_ppf(u * Phi(-a))` with Wichura's AS 241 inverse from `mcpricing/qmc.py`, whose relative error is about $10^{-15}$. The code behind `results/barrier-greeks-v1` (commit `6996d6e`) used Acklam's approximation instead, whose relative error is up to $1.15 \times 10^{-9}$. That made its two one-step-survival estimators biased by a comparable amount; `results/barrier-greeks-v2` measures the difference.
+
 The weighted payoff $Y_{\text{OSS}} = e^{-rT} W_m (K - e^{X_m})^+$ has expectation $V$ and is continuous in $(S_0, \sigma)$ for fixed $U$ (only a Lipschitz kink at $S_T = K$), restoring unbiased pathwise differentiation. Writing dot for $\partial_\theta$ and $\lambda(z) = \phi(z)/\Phi(-z)$ for the inverse Mills ratio, differentiating $\Phi(-Z_i) = U_i \Phi(-a_i)$ gives
 
 $$\dot{Z}_i = \frac{\lambda(a_i)}{\lambda(Z_i)}\dot{a}_i, \qquad \dot{L}_i = \dot{L}_{i-1} - \lambda(a_i)\dot{a}_i.$$

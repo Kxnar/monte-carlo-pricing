@@ -7,7 +7,7 @@ from mcpricing.barrier import (
     DownAndOutPut,
     _erfc_vec,
     _inv_mills_and_log_sf,
-    _normal_ppf_lower_from_log_p,
+    _oss_propagate,
     barrier_put_reference,
     continuous_down_and_out_put,
     estimate_central_fd,
@@ -248,15 +248,28 @@ class BarrierReferenceTests(unittest.TestCase):
         self.assertLess(float(np.max(np.abs(lam - ref_lam) / ref_lam)), 1e-13)
         self.assertLess(float(np.max(np.abs(lsf - ref_lsf))), 1e-12)
 
-        log_p = np.concatenate([np.linspace(-600.0, -0.7, 500), np.log(np.linspace(0.01, 0.5, 500))])
-        got_acklam = _normal_ppf_lower_from_log_p(log_p, refine=False)
-        got_refined = _normal_ppf_lower_from_log_p(log_p, refine=True)
-        ref_ppf = -sp_norm.isf(np.exp(log_p))
-        self.assertLess(
-            float(np.max(np.abs(got_acklam - ref_ppf) / np.maximum(1.0, np.abs(ref_ppf)))),
-            2e-9,
-        )
-        self.assertLess(float(np.max(np.abs(got_refined - ref_ppf))), 1e-12)
+    def test_conditional_step_is_an_exact_truncated_normal(self):
+        if sp_norm is None:
+            self.skipTest("scipy is required to invert the truncated normal independently")
+        for a, dividend in ((-6.0, 0.0), (-1.0, 0.0), (0.0, 0.5), (3.0, 1.0), (12.0, 3.0)):
+            model = GBM(spot=100.0, rate=0.0, dividend=dividend, volatility=0.25)
+            mu = -dividend - 0.5 * 0.25 ** 2  # one step of length 1 whose barrier lies at Z = a
+            log_barrier = math.log(100.0) + mu + 0.25 * a
+            with self.subTest(a=a):
+                contract = DownAndOutPut(200.0, math.exp(log_barrier), (1.0,), 1.0)
+                x, _, _, weight, _, _ = _oss_propagate(model, contract, 1, 20000, np.random.default_rng(5))
+                u = np.random.default_rng(5).random(20000)
+                z = (x - math.log(100.0) - mu) / 0.25
+                np.testing.assert_allclose(z, sp_norm.isf(u * sp_norm.sf(a)), rtol=0.0, atol=1e-11)
+                np.testing.assert_allclose(weight, sp_norm.sf(a), rtol=1e-12)
+
+    def test_impossible_survival_gives_zero(self):
+        # The drift needs a 100 standard deviation move to survive: Phi(-100) underflows to 0.
+        model = GBM(spot=100.0, rate=0.0, dividend=2.0, volatility=0.02)
+        contract = DownAndOutPut(110.0, 99.0, (0.5, 1.0), 1.0)
+        for fn in (estimate_one_step_survival, estimate_oss_conditional):
+            est = fn(model, contract, n_paths=64, seed=3)
+            self.assertEqual((est.price, est.delta, est.vega), (0.0, 0.0, 0.0))
 
     def test_validation(self):
         with self.assertRaises(ValueError):

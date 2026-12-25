@@ -17,7 +17,7 @@ Monte Carlo estimators (one independent observation = one path or CRN path tuple
   optimal RMSE ~ n^{-2/5}; bump sizes selected on an independent pilot stream).
 - estimate_likelihood_ratio: unbiased score function; delta and vega variances grow O(m).
 - estimate_one_step_survival: Glasserman-Staum (2001) conditional survival sampling with
-  smooth pathwise differentiation (unbiased up to normal-inverse precision; see docs).
+  smooth pathwise differentiation; unbiased (normal inverse accurate to about 1e-15).
 - estimate_oss_conditional: OSS on steps 1..m-1 + closed-form final step (Rao-Blackwell).
 """
 from dataclasses import dataclass, replace
@@ -25,14 +25,13 @@ import math
 import numpy as np
 
 from .gbm import GBM, validate_times
+from .qmc import norm_ppf
 from .quadrature import rule as _leggauss
 
 _SQRT2 = math.sqrt(2.0)
 _INV_SQRT2PI = 1.0 / math.sqrt(2.0 * math.pi)
 _INV_SQRTPI = 1.0 / math.sqrt(math.pi)
 _LOG_SQRT2PI = 0.5 * math.log(2.0 * math.pi)
-_LOG_HALF = math.log(0.5)
-_LOG_P_LOW = math.log(0.02425)
 
 # Cody (1969) Chebyshev rational coefficients for erfc(x), highest power first.
 _ERFC1_P = (1.857777061846031526730e-1, 3.161123743870565596947e0, 1.138641541510501556495e2,
@@ -49,14 +48,6 @@ _ERFC3_P = (1.63153871373020978498e-2, 3.05326634961232344035e-1, 3.603448999498
             1.25781726111229246204e-1, 1.60837851487422766278e-2, 6.58749161529837803157e-4)
 _ERFC3_Q = (1.0, 2.56852019228982242072e0, 1.87295284992346047209e0,
             5.27905102951428412248e-1, 6.05183413124413191178e-2, 2.33520497626869185443e-3)
-_ACKLAM_TAIL_P = (-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00,
-                  -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00)
-_ACKLAM_TAIL_Q = (7.784695709041462e-03, 3.224671290700398e-01,
-                  2.445134137142996e+00, 3.754408661907416e+00, 1.0)
-_ACKLAM_MID_P = (-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02,
-                 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00)
-_ACKLAM_MID_Q = (-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02,
-                 6.680131188771972e+01, -1.328068155288572e+01, 1.0)
 
 
 def _horner(coeffs, x):
@@ -115,7 +106,11 @@ def _normal_prob_interval(lower, upper):
 
 
 def _inv_mills_and_log_sf(a):
-    """Return (lambda(a), log Phi(-a), Phi(-a)) without overflow or underflow."""
+    """Inverse Mills ratio lambda(a) = phi(a) / Phi(-a), log Phi(-a) and Phi(-a).
+
+    Below -9 they are 0, 0 and 1 to double precision. Above 7 Laplace's continued fraction gives
+    lambda, so that log Phi(-a) stays finite where Phi(-a) itself underflows.
+    """
     a = np.asarray(a, dtype=float)
     lam = np.zeros_like(a)
     log_sf = np.zeros_like(a)
@@ -138,54 +133,6 @@ def _inv_mills_and_log_sf(a):
         log_sf[hi] = lsf
         sf[hi] = np.exp(lsf)
     return lam, log_sf, sf
-
-
-def _normal_ppf_lower_from_log_p(log_p, refine=False):
-    """Compute Phi^{-1}(exp(log_p)) <= 0 for log_p <= log(0.5) via Acklam's approximation."""
-    log_p = np.asarray(log_p, dtype=float)
-    out = np.empty_like(log_p)
-    tail = log_p < _LOG_P_LOW
-    if np.any(tail):
-        lp = log_p[tail]
-        r = np.sqrt(-2.0 * lp)
-        z = _horner(_ACKLAM_TAIL_P, r) / _horner(_ACKLAM_TAIL_Q, r)
-        if refine:
-            y = -z
-            lam, lsf, _ = _inv_mills_and_log_sf(y)
-            u = (lsf - lp) / (-lam)
-            z = -(y - u / (1.0 - 0.5 * u * (lam - y)))
-        out[tail] = z
-    mid = ~tail
-    if np.any(mid):
-        p = np.exp(log_p[mid])
-        q = p - 0.5
-        r = q * q
-        z = _horner(_ACKLAM_MID_P, r) * q / _horner(_ACKLAM_MID_Q, r)
-        if refine:
-            e = 0.5 * _erfc_vec(-z / _SQRT2) - p
-            u = e / (_INV_SQRT2PI * np.exp(-0.5 * z * z))
-            z = z - u / (1.0 + 0.5 * z * u)
-        out[mid] = z
-    return out
-
-
-def _sample_lower_truncated_normal(a, u, log_u, log_sf_a, sf_a):
-    """Draw Z | Z > a solving Phi(-Z) = u * Phi(-a) for u in (0, 1), without cancellation."""
-    log_q = log_u + log_sf_a
-    z = np.empty_like(a)
-    upper = log_q <= _LOG_HALF
-    if np.any(upper):
-        z[upper] = -_normal_ppf_lower_from_log_p(log_q[upper], refine=False)
-    lower = ~upper
-    if np.any(lower):
-        al = a[lower]
-        sfl = sf_a[lower]
-        phi_a = np.where(al >= -2.0, 1.0 - sfl, 0.0)
-        deep = (al >= -9.0) & (al < -2.0)
-        if np.any(deep):
-            phi_a[deep] = 0.5 * _erfc_vec(-al[deep] / _SQRT2)
-        z[lower] = _normal_ppf_lower_from_log_p(np.log(phi_a + (1.0 - u[lower]) * sfl), refine=False)
-    return z
 
 
 @dataclass(frozen=True)
@@ -662,7 +609,9 @@ def _oss_propagate(model, contract, steps, n, rng):
         dlogw_v -= lam_a * da_v
         u = np.clip(rng.random(n), eps, 1.0 - eps)
         log_u = np.log(u)
-        z = _sample_lower_truncated_normal(a, u, log_u, log_sf_a, sf_a)
+        # Phi(-Z) = u Phi(-a) gives Z > a. The floor keeps the argument positive; it acts only
+        # when u Phi(-a) < 1e-300, that is Phi(-a) < 1e-284, and then the path has no weight.
+        z = -norm_ppf(np.maximum(u * sf_a, 1e-300))
         # dZ/da = lambda(a) / lambda(Z) = u phi(a) / phi(Z), because Phi(-Z) = u Phi(-a).
         ratio = np.where(lam_a > 0.0, np.exp(np.minimum(log_u + 0.5 * (z - a) * (z + a), 0.0)), 0.0)
         x = x + mui + si * z
