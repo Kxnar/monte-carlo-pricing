@@ -15,7 +15,7 @@ beforehand, so all choices of beta are compared on identical paths. The choices 
 pilot with its own random stream. Errors are taken against convolution.asian_put_reference.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -195,7 +195,7 @@ def bench_lock():
             path.mkdir()
             break
         except FileExistsError:
-            time.sleep(5)
+            time.sleep(1)
     try:
         yield
     finally:
@@ -232,7 +232,7 @@ def run_timings(smoke):
                                  price_asian_rqmc(m, c, n, TIMING_RANDOMISATIONS, s, k, control=b)))
     seconds = [[] for _ in jobs]
     order = np.random.default_rng(np.random.SeedSequence(ROOT_SEED, spawn_key=(STREAMS["timings"],)))
-    with bench_lock():
+    with nullcontext() if smoke else bench_lock():  # smoke timings are thrown away
         for _, n, _, call in jobs:
             if n == 64:
                 call()  # untimed: fills the direction-number cache
