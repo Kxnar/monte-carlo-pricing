@@ -334,8 +334,12 @@ def _sample_lower_truncated_normal(a, u, log_u, log_sf_a, sf_a):
     if np.any(lower):
         # Phi(Z) = 1 - u * Phi(-a) = Phi(a) + (1 - u) * Phi(-a), sum of two positive terms.
         al = a[lower]
-        phi_a = np.where(al < -9.0, 0.0, 0.5 * _erfc_vec(-al / _SQRT2))
-        p_lower = phi_a + (1.0 - u[lower]) * sf_a[lower]
+        sfl = sf_a[lower]
+        phi_a = np.where(al >= -2.0, 1.0 - sfl, 0.0)
+        deep = (al >= -9.0) & (al < -2.0)
+        if np.any(deep):
+            phi_a[deep] = 0.5 * _erfc_vec(-al[deep] / _SQRT2)
+        p_lower = phi_a + (1.0 - u[lower]) * sfl
         z[lower] = _normal_ppf_lower_from_log_p(np.log(p_lower), refine=False)
     return z
 
@@ -1037,9 +1041,13 @@ def estimate_central_fd(
     )
 
 
-def _oss_propagate(model, contract, dt, u_block):
-    """Propagate Glasserman-Staum one-step survival state and (S_0, sigma) sensitivities."""
-    n, steps = u_block.shape
+def _oss_propagate(model, contract, dt, n, rng):
+    """Propagate Glasserman-Staum one-step survival state and (S_0, sigma) sensitivities.
+
+    Draws one column of uniforms per step so working memory stays O(n) rather
+    than O(n * m).
+    """
+    steps = len(dt)
     sigma = model.volatility
     inv_sigma = 1.0 / sigma
     carry = model.rate - model.dividend
@@ -1047,6 +1055,7 @@ def _oss_propagate(model, contract, dt, u_block):
     root_dt = np.sqrt(dt)
     mu = (carry - 0.5 * sigma * sigma) * dt
     s = sigma * root_dt
+    eps = 2.0 ** -53
 
     x = np.full(n, math.log(model.spot), dtype=float)
     dx_s = np.full(n, 1.0 / model.spot, dtype=float)
@@ -1070,7 +1079,7 @@ def _oss_propagate(model, contract, dt, u_block):
         dlogw_s -= lam_a * da_s
         dlogw_v -= lam_a * da_v
 
-        ui = u_block[:, i]
+        ui = np.clip(rng.random(n), eps, 1.0 - eps)
         log_ui = np.log(ui)
         z = _sample_lower_truncated_normal(a, ui, log_ui, log_sf_a, sf_a)
         # Since Phi(-z) = u * Phi(-a), lambda(a)/lambda(z) = u * phi(a)/phi(z)
@@ -1099,13 +1108,10 @@ def estimate_one_step_survival(model, contract, *, n_paths, seed, block_size=409
     discount = math.exp(-model.rate * contract.maturity)
     rng = np.random.default_rng(seed)
     moments = _VectorMoments(3)
-    eps = 2.0 ** -53
 
     for start in range(0, n_paths, block_size):
         n = min(block_size, n_paths - start)
-        # Keep uniforms strictly in (0, 1) so log(u) and log(1 - u) are finite.
-        u = np.clip(rng.random((n, m)), eps, 1.0 - eps)
-        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(model, contract, dt, u)
+        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(model, contract, dt, n, rng)
         s_t = np.exp(x)
         itm = s_t < contract.strike
         intrinsic = np.where(itm, contract.strike - s_t, 0.0)
@@ -1164,13 +1170,11 @@ def estimate_oss_conditional(model, contract, *, n_paths, seed, block_size=4096)
 
     rng = np.random.default_rng(seed)
     moments = _VectorMoments(3)
-    eps = 2.0 ** -53
     dt_last = float(dt[-1])
 
     for start in range(0, n_paths, block_size):
         n = min(block_size, n_paths - start)
-        u = np.clip(rng.random((n, m - 1)), eps, 1.0 - eps)
-        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(model, contract, dt[:-1], u)
+        x, dx_s, dx_v, w, dlogw_s, dlogw_v = _oss_propagate(model, contract, dt[:-1], n, rng)
         h, h_x, _, h_sig, _ = _final_step_values(
             x, contract.strike, contract.barrier, carry, model.volatility, dt_last
         )
