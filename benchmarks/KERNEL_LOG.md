@@ -154,7 +154,7 @@ compiled. The derivation is in `native/smooth_kernel.hpp`. NumPy could use the s
 | Heston, 12 fixings | 4759 | 1114 | 410 | 1781 | 4.3 | 2.7 | 11.6 |
 | Heston, 120 fixings | 72586 | 9657 | 3512 | 13097 | 7.5 | 2.7 | 20.7 |
 
-**Accuracy.** The brief asks for equality with NumPy to 1e-12 relative. The mean over 4096 paths agrees to that (tested).
+**Accuracy.** The aim was equality with NumPy to 1e-12 relative. The mean over 4096 paths agrees to that (tested).
 Single paths differ by up to 7.3e-12 of their value, among paths above a thousandth of the mean. That is NumPy's
 rounding: it computes A - 1 as a difference. Against 40-digit arithmetic on 72 paths each of three Heston cases (the
 worst 12 and 60 random ones), the largest relative error is 1.1e-13 for the kernel and 4.2e-11 for NumPy. Neither matters
