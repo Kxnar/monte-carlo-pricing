@@ -182,16 +182,16 @@ def time_to(summary, target):
 
 
 def targets_table(records, targets=(1e-2, 1e-3, 1e-4, 1e-5)):
-    """Markdown table of measured times, with no interpolation or extrapolation."""
-    def cell(seconds):
-        return "—" if seconds is None else f"{seconds:.3g}"
-
-    print("| Contract | RMSE target | Plain | Textbook control | Three controls | Split | Smoothed split | Sobol' split | Recursion |")
-    print("|---|" + "---:|" * (len(METHODS)+2))
+    """Quote times only where both methods reached the same measured RMSE target."""
+    print("| Contract | RMSE target | Textbook control (s) | Smoothed split (s) |")
+    print("|---|---:|---:|---:|")
     for record in records:
         summary = summarise(record)
         for target in targets:
-            print(f"| {record['problem']} | {target:.0e} | " + " | ".join(map(cell, time_to(summary, target).values())) + " |")
+            times = time_to(summary, target)
+            control, smooth = times["geometric"], times["smooth"]
+            if control is not None and smooth is not None:
+                print(f"| {record['problem']} | {target:.0e} | {control:.3g} | {smooth:.3g} |")
 
 
 def main():
