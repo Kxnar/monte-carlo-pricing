@@ -1,12 +1,14 @@
 # Compiled kernels on whole prices, pass 3
 
-**Connecting compiled kernels for the Heston Fourier integral, smoothed remainder, Greek derivatives and `qe` variance into the public functions cuts whole-price wall time by 2.0x to 15.0x (geometric mean 5.85x, CPU 5.92x) while matching NumPy to `1.1e-14`.**
+**Across 30 directly timed price and Greek workloads, the C++ kernels reduced median wall time by factors of 3.45 to 14.96 (geometric mean 7.70).** Another 30 workloads required more than 16,384 paths. Their timings are projections from that budget, keeping the known-part cost fixed and scaling the remaining cost linearly.
 
 Before pass 3, public pricing functions still ran in NumPy, and `heston_known_part` and `split_greeks.remainder_derivatives` were uncompiled. Profiling the six `frontier.py` contracts at standard errors `1e-3`, `1e-4` and `1e-5` ([profile-before.md](profile-before.md)) showed that the Fourier integral took 70%–100% of Heston time at `1e-3` (10–28 ms for prices, 57–193 ms for Greeks), while the remainder and variance paths dominated at `1e-5`.
 
 ## Whole-price time before and after
 
-Median wall-clock milliseconds from 15 interleaved repeats per cell in one process, comparing `backend="numpy"` against `backend="native"` (full 60-cell table with quartiles and CPU times in [table.md](table.md), [benchmark.json](benchmark.json)). Max parity difference across all 60 cells: `1.07e-14`.
+Wall-clock milliseconds based on 15 interleaved repeats per measured budget in one process, comparing `backend="numpy"` against `backend="native"` (full 60-cell table with quartiles and CPU times in [table.md](table.md), [benchmark.json](benchmark.json)). The largest difference in the price component at the measured budgets was `1.07e-14`. The target SE sizes the paths for the price. It is not an observed RMSE or a target for the Greeks.
+
+In the summary below, the `1e-5` column is entirely extrapolated. At `1e-4` the stress-52 and both strike-80 rows are extrapolated, including their Greek calls. The full table lists both path counts.
 
 | Contract | Entry | SE `1e-3` (ms) | SE `1e-4` (ms) | SE `1e-5` (ms) | Speedup |
 |---|---|---:|---:|---:|---:|
@@ -21,11 +23,11 @@ Median wall-clock milliseconds from 15 interleaved repeats per cell in one proce
 | `C-80` | price `exact`/`qe` | 25.7→5.33 / 24.7→4.08 | 269→118 / 264→53.1 | 23,833→11,125 / 24,888→4,963 | 2.14x–4.82x / 4.97x–6.05x |
 | `C-80` | greeks `exact`/`qe` | 150→24.6 / 150→22.8 | 566→169 / 457→86.6 | 32,063→13,177 / 28,570→5,711 | 2.43x–6.09x / 5.00x–6.57x |
 
-Total pass-3 gain (well above the 3% stop threshold): **4.42x** wall (4.40x CPU) across GBM + Heston `exact` prices, **6.81x** wall (7.02x CPU) with Heston `qe`, and **5.85x** wall (5.92x CPU) across all 60 cells.
+Geometric means including the 30 extrapolations are **4.42x** wall (4.40x CPU) across GBM + Heston `exact` prices, **6.81x** wall (7.02x CPU) with Heston `qe`, and **5.85x** wall (5.92x CPU) across all 60 cells.
 
 ## Where it loses and what went wrong
 
-- **Exact Heston variance stays in NumPy.** At `1e-5`, `rng.noncentral_chisquare` caps `scheme="exact"` at 2.0x–2.3x. `scheme="qe"` reaches 4.7x–5.1x with 1-step/month bias under `1e-5` on `B-100`, `B-80` and `C-100` ([split-v1](../split-v1/FINDINGS.md)).
+- **Exact Heston variance stays in NumPy.** At `1e-5`, the projections with `rng.noncentral_chisquare` put `scheme="exact"` at 2.0x–2.3x. `scheme="qe"` reaches 4.7x–5.1x with 1-step/month bias under `1e-5` on `B-100`, `B-80` and `C-100` ([split-v1](../split-v1/FINDINGS.md)).
 - **NumPy normals limit GBM.** Keeping `rng.standard_normal` for `1e-10` pathwise parity leaves ~50% of compiled GBM time in NumPy normals (Philox AVX2 normals are 3.1x–3.5x faster).
 - **Pass-2 audit bugs fixed.** In `smooth_kernel.hpp`, Newton on `P_10(d)` bounced into `|d * beta| <= 0.25` on spikes and 10-year high-vol paths (>400% error, negative outputs), and `exp` clamping at `-708` caused spurious underflow values and silent `NaN` on overflow. Both are fixed with regression tests.
 - **Rejected known-part ideas.** Larger `sinh` scale (0.72x–0.78x on OTM due to the `z=0` pole), Gaussian saddle contour (0.87x–0.91x), and early halving stop (`1.25e-8` error) all failed; compiled C++ Riccati gave 6.0x–15.8x (max error `3.14e-15` on 500 random sets, `1.70e-16` on ten 40-digit references).

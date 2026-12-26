@@ -6,7 +6,8 @@
 Compares backend="numpy" (before pass 3) against backend="native" (after pass 3) interleaved
 in random order inside one process over 15 repeats for the six problems of benchmarks/frontier.py
 at target standard errors 1e-3, 1e-4 and 1e-5. Records wall-clock and CPU seconds (medians with
-quartiles) and checks 1e-10 numerical parity on every cell.
+quartiles). Above MAX_DIRECT_PATHS, scale only the cost after the known part.
+The parity check compares price values at measured budgets, including for Greek calls.
 """
 import argparse
 import json
@@ -148,14 +149,16 @@ def benchmark_all():
 
 def format_table(rows):
     lines = [
-        "| Problem | Entry | Target SE | Paths | Before wall (ms) | After wall (ms) | Wall speedup | Before CPU (ms) | After CPU (ms) | CPU speedup |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "Times are extrapolated wherever measured paths are fewer than target paths.",
+        "",
+        "| Problem | Entry | Target SE | Target paths | Measured paths | Before wall (ms) | After wall (ms) | Wall speedup | Before CPU (ms) | After CPU (ms) | CPU speedup |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     fmt = lambda x: f"{1e3 * x:.2f}" if x < 10.0 else f"{1e3 * x:,.1f}"
     cell = lambda s: f"{fmt(s['median'])} [{fmt(s['q1'])}, {fmt(s['q3'])}]"
     for r in rows:
         lines.append(
-            f"| {r['problem']} | {r['entry']} | {r['target_se']:.0e} | {r['n_paths']:,} | "
+            f"| {r['problem']} | {r['entry']} | {r['target_se']:.0e} | {r['n_paths']:,} | {r['measured_paths']:,} | "
             f"{cell(r['before_wall'])} | {cell(r['after_wall'])} | {r['wall_ratio']:.2f}x | "
             f"{fmt(r['before_cpu']['mean'])} | {fmt(r['after_cpu']['mean'])} | {r['cpu_ratio']:.2f}x |"
         )

@@ -283,8 +283,8 @@ Added `backend="auto"` (`"numpy"` and `"native"` force one) to `conditioning.hes
 `1e-10` parity tests and mocked no-compiler fallback tests. `native/check_isa.py` passes with 1 external symbol in
 `kernel_avx2.obj`.
 
-Whole-price gain of pass 3 (`results/native-kernel-v3/benchmark.json`, 15 interleaved repeats per cell, 60 cells,
-max parity diff `1.07e-14`):
+Whole-price gain of pass 3 (`results/native-kernel-v3/benchmark.json`, 15 interleaved repeats per measured budget).
+Thirty cells were measured directly and 30 were extrapolated from 16,384 paths. Maximum price difference at the measured budgets was `1.07e-14`. The following summaries include projections.
 - **All 60 cells**: geometric mean **5.85x** wall (**5.92x** CPU), range **2.01x to 14.96x**.
 - **Prices (GBM + Heston `exact`, 18 cells)**: geometric mean **4.42x** wall (**4.40x** CPU).
 - **Prices (GBM + Heston `qe`, 18 cells)**: geometric mean **6.81x** wall (**7.02x** CPU).
