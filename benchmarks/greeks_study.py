@@ -1,6 +1,7 @@
 """Do the gains of the control, the split and the smoothed split survive differentiation?
 
     python benchmarks/greeks_study.py variance --output results/split-greeks-v1     (also: law, accuracy, coverage)
+    python benchmarks/greeks_study.py report --output results/split-greeks-v1       (tables and gains.svg)
 
 Price, delta, gamma and vega (a relative change of all volatilities) of an arithmetic Asian put, by
 
@@ -15,7 +16,7 @@ A gain is the variance of plain over that of the method, per path. Stages:
                mean; Heston B and C at the money with the variance times 1/256 to 4
     variance   the 19 contracts of split_study.py
     accuracy   smooth against the deterministic references of the same 19 contracts
-    coverage   95% normal intervals of smooth at 1,024 and 4,096 paths, 2,000 repeats
+    coverage   95% normal intervals of smooth at 1,024 and 4,096 paths, 2,000 repeats (500 in case D)
 
 One file per stage and case; finished files are skipped.
 """
@@ -38,7 +39,7 @@ from mcpricing.workbench_common import environment_metadata, recorded_command, s
 ROOT_SEED = 20261231
 GREEKS, METHODS = ("price", "delta", "gamma", "vega"), ("control", "split", "smooth")
 POSITIONS = (-1., 0., 1.)
-REPEATS, SIZES = 2000, (1024, 4096)
+REPEATS, SIZES = {c: 500 if c == "D" else 2000 for c in CASES}, (1024, 4096)
 
 
 def to_greeks(rows, spot):
@@ -155,8 +156,8 @@ def coverage(name):
     for i, (label, model, contract) in enumerate(problems("coverage", name)):
         rng = np.random.default_rng(stable_seed(ROOT_SEED, "coverage", name, i))
         gaps, times, largest = np.diff(contract.fixing_times, prepend=0.), contract.fixing_times, max(SIZES)
-        means, errors = np.zeros((2, REPEATS, len(SIZES), 4))
-        for repeat in range(REPEATS):
+        means, errors = np.zeros((2, REPEATS[name], len(SIZES), 4))
+        for repeat in range(REPEATS[name]):
             mu, sd, normals = draw(model, times, largest, rng)
             x = to_greeks(remainder_derivatives(model.spot, contract.strike, mu[0], sd[0], normals,
                                                 *scale_moments(model, gaps, mu[0], sd[0])), model.spot)
@@ -165,7 +166,52 @@ def coverage(name):
         truth = means[:, -1].mean(axis=0)
         rows.append(dict(strike=label, coverage=np.mean(np.abs(means-truth) < 1.96*errors, axis=0)))
         print("coverage", name, label, rows[-1]["coverage"].tolist(), flush=True)
-    return dict(greeks=GREEKS, sizes=SIZES, repeats=REPEATS, rows=rows)
+    return dict(greeks=GREEKS, sizes=SIZES, repeats=REPEATS[name], rows=rows)
+
+
+def report(folder):
+    from split_figures import LINES, finish, handle, plt
+    load = lambda stage, name: json.loads((folder/f"{stage}-{name}.json").read_text(encoding="utf-8"))
+    laws = {name: load("law", name)["rows"] for name in LAWS}
+    contracts = {name: load("variance", name)["rows"] for name in CASES}
+    cell = lambda x, e: f"{float(f'{x:.3g}'):,.4g} ({100*e/x:.0f}%)"
+    for title, data in (("Law", laws), ("Contracts", contracts)):
+        print(f"\n{title}: gain (standard error)\n\n| case | label | R | "
+              + " | ".join(f"{g}, {m}" for g in GREEKS for m in METHODS)+" |\n|---|---|"+"---:|"*13)
+        for name, rows in data.items():
+            for row in rows:
+                print(f"| {name} | {row['label']} | {row['ratio']:.3g} | "+" | ".join(
+                    cell(x, e) for gain, error in zip(row["gains"], row["errors"]) for x, e in zip(gain, error))+" |")
+    families = [("gbm", f"GBM, strike at {x:+.0f}", [r for r in laws["gbm"] if r["label"][0] == x]) for x in POSITIONS]
+    families += [(name, f"Heston {name}", laws[name]) for name in ("B", "C")]
+    print("\nPower of R from a straight line through the logarithms of each family\n\n| family | "
+          + " | ".join(f"{g}, {m}" for g in GREEKS for m in METHODS)+" |\n|---|"+"---:|"*12)
+    for _, title, rows in families:
+        x, y = np.log([r["ratio"] for r in rows]), np.log([r["gains"] for r in rows]).reshape(len(rows), -1)
+        print(f"| {title} | "+" | ".join(f"{b:.2f}" for b in np.polyfit(x, y, 1)[0])+" |")
+    scores = np.array([r["z"] for name in CASES for r in load("accuracy", name)["rows"]])
+    print("\nAgainst the references, by Greek: largest |z|, number beyond 1.96, mean square of z")
+    for g, z in zip(GREEKS, scores.T):
+        print(f"{g}: {abs(z).max():.2f}, {np.sum(abs(z) > 1.96)} of {len(z)}, {np.mean(z*z):.2f}")
+    held = [(name, r["strike"], r["coverage"]) for name in CASES for r in load("coverage", name)["rows"]]
+    print("\nCoverage of 95% intervals, % \n\n| case | strike | "+" | ".join(f"{g}, {n}" for n in SIZES for g in GREEKS)+" |\n|---|"+"---:|"*9)
+    for name, strike, c in held:
+        print(f"| {name} | {strike:.0f} | "+" | ".join(f"{100*x:.1f}" for row in c for x in row)+" |")
+
+    rows = [r for rows in (*laws.values(), *contracts.values()) for r in rows]
+    x, y = np.array([r["ratio"] for r in rows]), np.array([r["gains"] for r in rows])
+    figure, axes = plt.subplots(1, 4, figsize=(11, 4.2), sharex=True, sharey=True)
+    ends = np.array([x.min(), x.max()])
+    for i, (axis, greek) in enumerate(zip(axes, GREEKS)):
+        for k, (method, power) in enumerate(zip(("geometric", "split", "smooth"), ((2, 3, 4) if greek == "price" else (1, 3, 4)))):
+            colour, marker, _ = LINES[method]
+            axis.loglog(ends, np.exp(np.mean(np.log(y[:, i, k]/x**power)))*ends**power, color=colour, lw=1.5, ls="--")
+            axis.loglog(x, y[:, i, k], marker, color=colour, ms=5.5, markeredgecolor="white", markeredgewidth=.8)
+        axis.set_title(greek, loc="left", fontsize=10, color="#191919")
+        axis.set_xlabel("R")
+        axis.minorticks_off()
+    axes[0].set_ylabel("times less variance per path")
+    finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")], folder/"gains.svg")
 
 
 STAGES = {"law": (lambda name: variance(name, "law"), tuple(LAWS)), "variance": (variance, CASES),
@@ -174,10 +220,12 @@ STAGES = {"law": (lambda name: variance(name, "law"), tuple(LAWS)), "variance": 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stage", choices=STAGES)
+    parser.add_argument("stage", choices=(*STAGES, "report"))
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.stage == "report":
+        return report(args.output)
     function, names = STAGES[args.stage]
     for name in args.cases or names:
         path = args.output/f"{args.stage}-{name}.json"

@@ -7,6 +7,7 @@ from mcpricing.conditioning import gbm_known_part, heston_known_part, price_hest
 from mcpricing.convolution import asian_put_reference
 from mcpricing.gbm import GBM, AsianPut
 from mcpricing.heston import Heston
+from mcpricing.heston_paths import return_moments
 from mcpricing.split_greeks import _gbm_known, _heston_known, price_with_greeks, remainder_derivatives, scale_moments, scaled
 
 MONTHLY = tuple(i/12 for i in range(1, 13))
@@ -84,6 +85,17 @@ class EstimateTests(unittest.TestCase):
         self.assertAlmostEqual(got.price, f(0., 0.), delta=1e-10)
         for value, expected in zip((got.delta, got.gamma, got.vega), (first/spot, (second-first)/spot**2, vega)):
             self.assertAlmostEqual(value/expected, 1, delta=1e-5)
+
+    def test_what_the_geometric_control_leaves_of_delta(self):
+        # The paths with G < K < A, on which only one of the two payoffs has its derivative, carry the noise.
+        rng, n = np.random.default_rng(4), 2**17
+        means, sds = (np.array(x)[:, 0] for x in zip(*return_moments(FANG, MONTHLY, (1,), n, rng, "exact")))
+        logs = np.cumsum(means+sds*rng.standard_normal(means.shape), axis=0)
+        for strike in (90., 100.):
+            a, g = 100*np.exp(logs).mean(axis=0), 100*np.exp(logs.mean(axis=0))
+            c = np.cov((a < strike)*a, (g < strike)*g)
+            left, band = c[0, 0]-c[0, 1]**2/c[1, 1], np.mean((g < strike) & (strike < a))
+            self.assertAlmostEqual(left/(strike**2*band), 1, delta=.05)
 
     def test_perfect_correlation_is_refused(self):
         with self.assertRaises(ValueError):
