@@ -33,6 +33,9 @@ from .gbm import validate_times
 from .heston import _riccati
 
 
+TOLERANCE = 1e-7            # in the two quantities below that are known exactly
+
+
 @dataclass(frozen=True)
 class HestonAsianReference:
     strikes: tuple
@@ -72,6 +75,19 @@ def _taper(x):
     return 1/(1+np.exp(np.clip(1/(1-x)-1/x, -700, 700)))
 
 
+def _variance_range(model, t=32.0):
+    """A level the variance exceeds with probability below exp(-t) at any one date.
+
+    The variance is a scaled non-central chi-square. Its mean stays below
+    max(v0, theta) and its own variance below (v0/2 + theta) xi^2 / (2 kappa),
+    and P(X > mean + sqrt(2 t var) + t scale) <= exp(-t) with scale =
+    xi^2 / (2 kappa) (Birge, 2001, lemma 8.1). The square root matters when
+    2 kappa theta / xi^2 is large and the law is nearly normal.
+    """
+    scale = model.xi**2/(2*model.kappa)
+    return max(model.v0, model.theta)+math.sqrt(2*t*(model.v0/2+model.theta)*scale)+t*scale
+
+
 def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0, frequency=800.0,
                                 variance_nodes=48, variance_max=None, h=0.1, chunk=128):
     """Puts on the arithmetic average, one per strike, paid at the last fixing.
@@ -80,7 +96,10 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
     ``half_range``: L_k is kept within this distance of log(m - k + 1).
     ``frequency``: cut-off of the Fourier integrals in L; the grid step in L is
     pi / frequency. ``variance_nodes``, ``variance_max``: quadrature in variance.
-    Judge a result by changing each one, not by the diagnostics alone.
+    Judge a result by changing each one, not by the diagnostics alone. A run
+    that misses the total probability or the forward by more than ``TOLERANCE``
+    is refused. Daily fixings end that way: the variance moves so little in a
+    day that a fixed set of nodes cannot follow it.
     """
     from scipy.special import roots_jacobi
     times = validate_times(fixing_times)
@@ -90,8 +109,7 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
         raise ValueError("Use heston_geometric_put for a single fixing.")
     nu = model.feller_ratio-1
     if variance_max is None:
-        # The gamma tail of the stationary law decays like exp(-2 kappa w / xi^2).
-        variance_max = max(model.v0, model.theta)+32*model.xi**2/(2*model.kappa)
+        variance_max = _variance_range(model)
     # w = y^2, w^nu dw = 2 y^(2 nu + 1) dy on [0, y_max].
     power = 2*nu+1
     nodes, weights = roots_jacobi(variance_nodes, 0, power)
@@ -168,9 +186,14 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
     mass, forward = first_transform(np.array([0.0, 1.0])).real
     carry = model.rate-model.dividend
     exact_forward = float(np.sum(np.exp(carry*times)))
+    mass_error, forward_error = abs(float(mass)-1), abs(float(forward)/exact_forward-1)
+    if not max(mass_error, forward_error) < TOLERANCE:
+        raise ArithmeticError(
+            f"The recursion misses the total probability by {mass_error:.1e} and the forward by "
+            f"{forward_error:.1e}. Raise variance_nodes and frequency, or space the fixings out.")
     return HestonAsianReference(
         strikes=tuple(map(float, strikes)),
         prices=tuple(map(float, math.exp(-model.rate*times[-1])*(strikes-capped))),
-        mass_error=abs(float(mass)-1), forward_error=abs(float(forward)/exact_forward-1),
+        mass_error=mass_error, forward_error=forward_error,
         settings=dict(half_range=half_range, frequency=frequency, variance_nodes=variance_nodes,
                       variance_max=variance_max, h=h))

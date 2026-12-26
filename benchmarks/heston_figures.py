@@ -4,8 +4,8 @@
 
 variance.svg  pilot variance of the level corrections; the slope is minus beta.
 cost.svg      seconds predicted from the measured time per path against the target error,
-              single level (solid) and multilevel (dashed). Circles were run and filled if
-              the achieved error met the target; without a circle the step limit applied.
+              single level (solid) and multilevel (dashed). Markers: the plan was run, filled if
+              the achieved error met the target up to sampling noise; no marker: not run.
 Reads pilot-*.json and summary.csv in DIR.
 """
 import argparse
@@ -94,7 +94,7 @@ def cost_figure(folder):
         axis.minorticks_off()
     finish(figure, scheme_handles()+[Line2D([], [], color="#666666", ls=s, lw=2, label=n)
                                      for s, n in (("-", "single level"), ("--", "multilevel"))]
-           + [Line2D([], [], color="#666666", marker="o", ls="", markerfacecolor="white", label="missed the target")],
+           + [Line2D([], [], color="#666666", marker="o", ls="", markerfacecolor="white", label="missed, beyond noise")],
            folder/"cost.svg")
 
 

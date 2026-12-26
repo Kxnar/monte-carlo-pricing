@@ -7,3 +7,7 @@ dist/
 .coverage
 .pytest_cache/
 local-results/
+*.so
+*.pyd
+*.exp
+*.lib

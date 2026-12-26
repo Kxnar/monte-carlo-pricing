@@ -1,0 +1,231 @@
+"""Python interface to the optional compiled C++17 Asian put kernel."""
+from __future__ import annotations
+
+import math
+import numpy as np
+
+from .asian import (
+    AsianEstimate,
+    ControlFit,
+    contract_signature,
+    geometric_put,
+    model_signature,
+)
+from .gbm import AsianPut, GBM, validate_times
+from .heston import Heston
+
+try:
+    from . import _native as _ext
+except ImportError:
+    _ext = None
+
+
+def available() -> bool:
+    """Return True if the compiled C++17 extension mcpricing._native is importable."""
+    return _ext is not None
+
+
+def _require_native():
+    if _ext is None:
+        raise RuntimeError(
+            "The optional native extension mcpricing._native is not available. "
+            "Build it with a C++17 compiler (e.g. `python setup.py build_ext --inplace` "
+            "or `pip install .`) or use mcpricing.asian directly."
+        )
+    return _ext
+
+
+def _validate_int(value, name: str, minimum: int = 2, maximum: int | None = None) -> int:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"{name} must be an integer.")
+    val = int(value)
+    if val < minimum or (maximum is not None and val > maximum):
+        if maximum is None:
+            raise ValueError(f"{name} must be an integer of at least {minimum}.")
+        raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}].")
+    return val
+
+
+def _validate_model_and_contract(model, contract) -> None:
+    if not isinstance(model, GBM):
+        raise TypeError("model must be a GBM instance.")
+    if not isinstance(contract, AsianPut):
+        raise TypeError("contract must be an AsianPut instance.")
+
+
+def backend_info() -> dict:
+    """Return runtime ISA dispatch and compiler metadata for the native extension."""
+    ext = _require_native()
+    return dict(ext.backend_info())
+
+
+def fit_control(
+    model: GBM,
+    contract: AsianPut,
+    *,
+    pilot_paths: int,
+    seed: int,
+    threads: int = 1,
+) -> ControlFit:
+    """Fit a frozen geometric control variate on an independent pilot stream."""
+    ext = _require_native()
+    _validate_model_and_contract(model, contract)
+    n = _validate_int(pilot_paths, "Pilot paths", 2, 1 << 53)
+    s = _validate_int(seed, "Seed", 0, (1 << 64) - 1)
+    t = _validate_int(threads, "Threads", 1, 1024)
+
+    coefficient, variance, covariance = ext.fit_control(
+        model.spot,
+        model.rate,
+        model.dividend,
+        model.volatility,
+        contract.strike,
+        contract.maturity,
+        list(contract.fixing_times),
+        n,
+        s,
+        threads=t,
+    )
+    return ControlFit(
+        float(coefficient),
+        n,
+        s,
+        float(variance),
+        float(covariance),
+        model_signature(model),
+        contract_signature(contract),
+        "ok" if variance > 0 else "zero_control_variance",
+    )
+
+
+def price_asian(
+    model: GBM,
+    contract: AsianPut,
+    *,
+    n_paths: int,
+    seed: int,
+    method: str = "iid",
+    control: ControlFit | None = None,
+    threads: int = 1,
+) -> AsianEstimate:
+    """Price an arithmetic Asian put under GBM using the compiled C++17 kernel."""
+    ext = _require_native()
+    _validate_model_and_contract(model, contract)
+    n = _validate_int(n_paths, "Paths", 2, 1 << 53)
+    s = _validate_int(seed, "Seed", 0, (1 << 64) - 1)
+    t = _validate_int(threads, "Threads", 1, 1024)
+
+    if method not in ("iid", "antithetic", "geometric_cv"):
+        raise ValueError("Method must be iid, antithetic or geometric_cv.")
+    if method == "antithetic" and (n % 2 or n < 4):
+        raise ValueError("Antithetic paths must be even and at least four.")
+
+    coefficient = None
+    coeff_val = 0.0
+    known = 0.0
+    if method == "geometric_cv":
+        if not isinstance(control, ControlFit):
+            raise ValueError("Geometric CV requires a frozen independent ControlFit.")
+        if (
+            control.model_signature != model_signature(model)
+            or control.contract_signature != contract_signature(contract)
+        ):
+            raise ValueError("Control provenance does not match the model and contract.")
+        if control.seed == s:
+            raise ValueError("Pilot and production seeds must be independent.")
+        if not math.isfinite(control.coefficient):
+            raise ValueError("Control coefficient must be finite.")
+        coefficient = float(control.coefficient)
+        coeff_val = coefficient
+        known = float(geometric_put(model, contract))
+
+    mean, se, independent = ext.price_asian(
+        model.spot,
+        model.rate,
+        model.dividend,
+        model.volatility,
+        contract.strike,
+        contract.maturity,
+        list(contract.fixing_times),
+        n,
+        s,
+        method=method,
+        coefficient=coeff_val,
+        known_geometric=known,
+        threads=t,
+    )
+    return AsianEstimate(
+        float(mean),
+        float(se),
+        int(independent),
+        n,
+        n * len(contract.fixing_times),
+        coefficient,
+    )
+
+
+def payoffs_from_shocks(
+    model: GBM,
+    contract: AsianPut,
+    shocks,
+    *,
+    backend: str = "auto",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute per-path discounted arithmetic and geometric payoffs from supplied shocks."""
+    ext = _require_native()
+    _validate_model_and_contract(model, contract)
+    arr = np.asarray(shocks, dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[1] != len(contract.fixing_times) or not np.all(np.isfinite(arr)):
+        raise ValueError("Shocks must have finite shape (paths, fixings).")
+    arr = np.ascontiguousarray(arr, dtype=np.float64)
+    arith, geom = ext.payoffs_from_shocks(
+        model.spot,
+        model.rate,
+        model.dividend,
+        model.volatility,
+        contract.strike,
+        contract.maturity,
+        list(contract.fixing_times),
+        arr,
+        backend=backend,
+    )
+    return np.asarray(arith, dtype=np.float64), np.asarray(geom, dtype=np.float64)
+
+
+def smoothed_remainder(
+    spot: float,
+    strike: float,
+    means,
+    sds,
+    normals,
+    *,
+    tolerance: float = 1e-7,
+    threads: int = 1,
+) -> np.ndarray:
+    """Compiled conditioning.smoothed_remainder: the same arguments, the same values.
+
+    Both apply the same quadrature to the same integral. The kernel gets the integrand from its Taylor
+    series wherever the band is short, see native/smooth_kernel.hpp, and is the more accurate of the
+    two in rounding. ``tolerance`` applies to the other paths. Broadcast arrays are not copied. The
+    result does not depend on ``threads``.
+    """
+    ext = _require_native()
+    return ext.smoothed_remainder(
+        spot, strike, means, sds, normals, tolerance, _validate_int(threads, "Threads", 1, 1024)
+    )
+
+
+def qe_moments(model: Heston, fixing_times, normals, *, threads: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """Compiled qe scheme of heston_paths.return_moments on one time grid, driven by supplied normals.
+
+    ``normals`` has shape (fixings, steps per fixing interval, paths) and is not copied if it holds
+    doubles, whatever its strides, so the points of a Sobol' sequence can be used where they are.
+    Returns the means and the standard deviations of the log-returns given the variance path, each of
+    shape (fixings, paths): the arguments of smoothed_remainder. The function also fits the argument
+    ``moments`` of smooth_qmc.heston_remainder:  moments=lambda z: qe_moments(model, times, z).
+    """
+    ext = _require_native()
+    return ext.qe_moments(
+        model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+        np.diff(validate_times(fixing_times), prepend=0.0), normals, _validate_int(threads, "Threads", 1, 1024),
+    )

@@ -80,6 +80,7 @@ This prices one option four ways and prints each price, its standard error and i
 | Question | Short answer |
 |---|---|
 | [What do Sobol' points add?](results/rqmc-v1/FINDINGS.md) | With the right path construction, 10.5 to 151 times less error than plain Monte Carlo at 1,024 points. Once both use the textbook control, 2.8 to 7.4 times. |
+| [And on top of the smoothed split?](results/rqmc-smooth-v1/FINDINGS.md) | Under Black-Scholes, another 35 to 93 times less error at 4,096 paths. Under Heston only 1.7 to 14 times, and where rare paths carry the variance the error bars are too narrow. |
 | [Why is the simple delta of a barrier option wrong?](results/barrier-greeks-v1/FINDINGS.md) | Differentiating the payoff ignores the jump at the barrier. For one monthly-monitored put it converges to −0.145 where the delta is +0.060, however many paths are used. Simulating only the paths that survive fixes this. Against the standard unbiased method it gains a median factor of 1.5 per CPU second for delta and 6.2 for vega. |
 | [When does importance sampling pay for its tuning?](docs/EUROPEAN.md) | It cut the variance of a European put about 9.5 times, but a single price does not repay the search. |
 

@@ -1,0 +1,381 @@
+{
+  "metadata": {
+    "timestamp_utc": "2026-12-25T20:10:07Z",
+    "command": "benchmarks/validate_reference.py --n-paths 16777216 --pilot-paths 65536 --threads 2 --output results/native-kernel-v1/reference_validation.json",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]",
+    "numpy": "2.5.4",
+    "backend_info": {
+      "active": "avx2",
+      "avx2_compiled": true,
+      "cpu_avx2_fma": true,
+      "compiler": "MSVC 194435228",
+      "default_chunk_obs": 512
+    },
+    "n_paths": 16777216,
+    "pilot_paths": 65536,
+    "threads": 2,
+    "base_seed": 20260401,
+    "source_hashes": {
+      "mcpricing/native.py": "5a6e50f6dab0baf978b72c08e442503c6ae1eae71f30bc5a1fecd0af85a2dc35",
+      "native/philox.hpp": "757b05e173d93cdf36a01f3d05ea72c101168bee409e599dbf41857d70cfe832",
+      "native/inv_norm.hpp": "cb1ce7538e940a8af5c4703e16b012a4feaa18150c82e19a697d0e48618b32d4",
+      "native/kernel.hpp": "5ca7960031fd4a06cf81f6a1924f0698d40ded121d6ebbe213523e094943c311",
+      "native/kernel_impl.hpp": "ee9a2a6a1688e68585de73c65e7485164a2243b33075e2b699e52b3a2a89bb6e",
+      "native/kernel_scalar.cpp": "a90f355b0c596015c3af8c8962c9dda061b8c635a2693868c81164ea97697944",
+      "native/kernel_avx2.cpp": "2d0977a8e63bd4e1ff4fb3c827c4f1732f46c3bb1f2337293db9150aa62e9f44",
+      "native/bindings.cpp": "16f5974f9d2df078d9abf2b55545a2fe473f559850cca00f47a495421eaed92f"
+    }
+  },
+  "inv_norm_cdf_error": {
+    "n_points": 23826,
+    "backends": {
+      "scalar": {
+        "max_abs_err_stdlib_full": 0.0,
+        "max_rel_err_stdlib_full": 0.0,
+        "max_abs_err_stdlib_philox_range": 0.0,
+        "max_rel_err_stdlib_philox_range": 0.0,
+        "max_abs_err_scipy_ndtri_full": 2.1316282072803006e-14,
+        "max_rel_err_scipy_ndtri_full": 8.171047470033903e-16,
+        "max_abs_err_scipy_ndtri_philox_range": 3.552713678800501e-15,
+        "max_rel_err_scipy_ndtri_philox_range": 8.171047470033903e-16
+      },
+      "avx2": {
+        "max_abs_err_stdlib_full": 3.552713678800501e-15,
+        "max_rel_err_stdlib_full": 7.771561172376096e-16,
+        "max_abs_err_stdlib_philox_range": 3.552713678800501e-15,
+        "max_rel_err_stdlib_philox_range": 7.771561172376096e-16,
+        "max_abs_err_scipy_ndtri_full": 2.1316282072803006e-14,
+        "max_rel_err_scipy_ndtri_full": 9.570928955091746e-16,
+        "max_abs_err_scipy_ndtri_philox_range": 3.552713678800501e-15,
+        "max_rel_err_scipy_ndtri_philox_range": 9.570928955091746e-16
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "monthly-K80",
+      "n_fixings": 12,
+      "model": {
+        "spot": 100.0,
+        "rate": 0.03,
+        "dividend": 0.0,
+        "volatility": 0.2
+      },
+      "strike": 80.0,
+      "pilot_seed": 20260402,
+      "prod_seed": 20260403,
+      "pilot_paths": 65536,
+      "control_coefficient": 0.8875062404147488,
+      "reference": {
+        "price": 0.09339924084803464,
+        "refinement": 2.220446049250313e-15,
+        "mass_error": 1.1102230246251565e-15,
+        "forward_error": 1.5543122344752192e-15,
+        "grid_points": 303
+      },
+      "estimates": {
+        "iid": {
+          "price": 0.09334921762265866,
+          "standard_error": 0.00017937143002308583,
+          "error": -5.002322537597803e-05,
+          "z_score": -0.2788806744169896,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": null
+        },
+        "antithetic": {
+          "price": 0.09325832612606562,
+          "standard_error": 0.0001779109178926423,
+          "error": -0.00014091472196901822,
+          "z_score": -0.792052132821051,
+          "independent_samples": 8388608,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": null
+        },
+        "geometric_cv": {
+          "price": 0.0933979300970446,
+          "standard_error": 1.7118178727200867e-05,
+          "error": -1.3107509900384118e-06,
+          "z_score": -0.07657070363190112,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": 0.8875062404147488
+        }
+      }
+    },
+    {
+      "case_id": "monthly-K100",
+      "n_fixings": 12,
+      "model": {
+        "spot": 100.0,
+        "rate": 0.03,
+        "dividend": 0.0,
+        "volatility": 0.2
+      },
+      "strike": 100.0,
+      "pilot_seed": 20260502,
+      "prod_seed": 20260503,
+      "pilot_paths": 65536,
+      "control_coefficient": 0.975806196577459,
+      "reference": {
+        "price": 4.036811337992892,
+        "refinement": 3.552713678800501e-14,
+        "mass_error": 1.1102230246251565e-15,
+        "forward_error": 1.5543122344752192e-15,
+        "grid_points": 303
+      },
+      "estimates": {
+        "iid": {
+          "price": 4.038246509924414,
+          "standard_error": 0.001456652670531626,
+          "error": 0.0014351719315222056,
+          "z_score": 0.9852533555569011,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": null
+        },
+        "antithetic": {
+          "price": 4.036734479340276,
+          "standard_error": 0.001071991474385467,
+          "error": -7.685865261564118e-05,
+          "z_score": -0.07169707451237091,
+          "independent_samples": 8388608,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": null
+        },
+        "geometric_cv": {
+          "price": 4.036860330789757,
+          "standard_error": 3.7281678082442e-05,
+          "error": 4.89927968656545e-05,
+          "z_score": 1.314125312635214,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": 0.975806196577459
+        }
+      }
+    },
+    {
+      "case_id": "monthly-K120",
+      "n_fixings": 12,
+      "model": {
+        "spot": 100.0,
+        "rate": 0.03,
+        "dividend": 0.0,
+        "volatility": 0.2
+      },
+      "strike": 120.0,
+      "pilot_seed": 20260602,
+      "prod_seed": 20260603,
+      "pilot_paths": 65536,
+      "control_coefficient": 0.9964326131810437,
+      "reference": {
+        "price": 18.38121749393714,
+        "refinement": 9.947598300641403e-14,
+        "mass_error": 1.1102230246251565e-15,
+        "forward_error": 1.5543122344752192e-15,
+        "grid_points": 303
+      },
+      "estimates": {
+        "iid": {
+          "price": 18.37762781868887,
+          "standard_error": 0.002685033606656973,
+          "error": -0.0035896752482678096,
+          "z_score": -1.3369200442661013,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": null
+        },
+        "antithetic": {
+          "price": 18.38106047022421,
+          "standard_error": 0.00030989416700931497,
+          "error": -0.0001570237129300267,
+          "z_score": -0.5067010923290686,
+          "independent_samples": 8388608,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": null
+        },
+        "geometric_cv": {
+          "price": 18.381223135834055,
+          "standard_error": 5.831107937166013e-05,
+          "error": 5.641896915875577e-06,
+          "z_score": 0.0967551445912285,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 201326592,
+          "coefficient": 0.9964326131810437
+        }
+      }
+    },
+    {
+      "case_id": "stress-52",
+      "n_fixings": 52,
+      "model": {
+        "spot": 100.0,
+        "rate": -0.01,
+        "dividend": 0.02,
+        "volatility": 0.45
+      },
+      "strike": 100.0,
+      "pilot_seed": 20260702,
+      "prod_seed": 20260703,
+      "pilot_paths": 65536,
+      "control_coefficient": 0.9292027154586108,
+      "reference": {
+        "price": 16.312209087363353,
+        "refinement": 2.842170943040401e-14,
+        "mass_error": 5.995204332975845e-15,
+        "forward_error": 2.886579864025407e-15,
+        "grid_points": 650
+      },
+      "estimates": {
+        "iid": {
+          "price": 16.305649093431125,
+          "standard_error": 0.004332352011832492,
+          "error": -0.006559993932228281,
+          "z_score": -1.5141876547223465,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 872415232,
+          "coefficient": null
+        },
+        "antithetic": {
+          "price": 16.310305717766965,
+          "standard_error": 0.002012224477524941,
+          "error": -0.001903369596387705,
+          "z_score": -0.9459032119164316,
+          "independent_samples": 8388608,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 872415232,
+          "coefficient": null
+        },
+        "geometric_cv": {
+          "price": 16.312869694525713,
+          "standard_error": 0.00036072975409015366,
+          "error": 0.0006606071623593834,
+          "z_score": 1.8313076613976356,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 872415232,
+          "coefficient": 0.9292027154586108
+        }
+      }
+    },
+    {
+      "case_id": "irregular",
+      "n_fixings": 6,
+      "model": {
+        "spot": 100.0,
+        "rate": 0.03,
+        "dividend": 0.0,
+        "volatility": 0.3
+      },
+      "strike": 105.0,
+      "pilot_seed": 20260802,
+      "prod_seed": 20260803,
+      "pilot_paths": 65536,
+      "control_coefficient": 0.9565020821076768,
+      "reference": {
+        "price": 7.414150509098742,
+        "refinement": 3.552713678800501e-15,
+        "mass_error": 4.440892098500626e-16,
+        "forward_error": 4.440892098500626e-16,
+        "grid_points": 647
+      },
+      "estimates": {
+        "iid": {
+          "price": 7.4135843434085436,
+          "standard_error": 0.0019803882587901608,
+          "error": -0.0005661656901985168,
+          "z_score": -0.2858862082652384,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 100663296,
+          "coefficient": null
+        },
+        "antithetic": {
+          "price": 7.414055931392923,
+          "standard_error": 0.0009686970291448953,
+          "error": -9.457770581899894e-05,
+          "z_score": -0.09763393813903422,
+          "independent_samples": 8388608,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 100663296,
+          "coefficient": null
+        },
+        "geometric_cv": {
+          "price": 7.414213095913348,
+          "standard_error": 9.965597619174603e-05,
+          "error": 6.25868146055808e-05,
+          "z_score": 0.6280287143558635,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 100663296,
+          "coefficient": 0.9565020821076768
+        }
+      }
+    },
+    {
+      "case_id": "one-fixing",
+      "n_fixings": 1,
+      "model": {
+        "spot": 100.0,
+        "rate": 0.03,
+        "dividend": 0.0,
+        "volatility": 0.2
+      },
+      "strike": 100.0,
+      "pilot_seed": 20260902,
+      "prod_seed": 20260903,
+      "pilot_paths": 65536,
+      "control_coefficient": 1.0,
+      "reference": {
+        "price": 6.457956738703827,
+        "refinement": 0.0,
+        "mass_error": 0.0,
+        "forward_error": 0.0,
+        "grid_points": 1
+      },
+      "estimates": {
+        "iid": {
+          "price": 6.463848985699707,
+          "standard_error": 0.0022838417012897667,
+          "error": 0.0058922469958799795,
+          "z_score": 2.5799717171958187,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 16777216,
+          "coefficient": null
+        },
+        "antithetic": {
+          "price": 6.45890330815269,
+          "standard_error": 0.0016504986234341496,
+          "error": 0.000946569448863066,
+          "z_score": 0.5735051428843749,
+          "independent_samples": 8388608,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 16777216,
+          "coefficient": null
+        },
+        "geometric_cv": {
+          "price": 6.457956738703921,
+          "standard_error": 1.8115750288500395e-17,
+          "error": 9.414691248821327e-14,
+          "z_score": 5196.964574411048,
+          "independent_samples": 16777216,
+          "path_evaluations": 16777216,
+          "fixing_evaluations": 16777216,
+          "coefficient": 1.0
+        }
+      }
+    }
+  ]
+}
