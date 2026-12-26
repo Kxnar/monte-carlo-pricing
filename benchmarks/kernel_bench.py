@@ -24,6 +24,7 @@ smooth_qmc integrates, on 4096 points, with both parts compiled or neither.
 """
 import argparse
 import ctypes
+from functools import cache
 import importlib.util
 import json
 import math
@@ -45,7 +46,8 @@ from mcpricing.heston_paths import return_moments
 
 MODEL = GBM(spot=100., rate=.03, dividend=.01, volatility=.2)
 FIXINGS, PATHS, METHODS = (12, 52), (65536, 1048576), ("iid", "antithetic", "geometric_cv")
-THREADS, REPEATS, SEED = (1, 2, 4, 6), 15, 42
+THREADS, SEED = (1, 2, 4, 6), 42
+REPEATS, SHORT_REPEATS = 15, 61            # the latter for the cells of 4096 paths, a few milliseconds each
 STAGES = ("uniforms", "normals", "exponentials")
 HASHES = source_hashes(["benchmarks/kernel_bench.py", "mcpricing/native.py", "setup.py",
                         *(f"native/{p.name}" for p in sorted((REPOSITORY/"native").glob("*.[ch]pp")))])
@@ -111,6 +113,15 @@ def cpu_ticks():
     return cycles.value
 
 
+@cache
+def ticks_per_second():
+    """Measured over two CPU seconds, against which a step of 16 ms is below 1%."""
+    ticks, seconds = cpu_ticks(), time.process_time()
+    while time.process_time() < seconds+2:
+        pass
+    return (cpu_ticks()-ticks)/(time.process_time()-seconds)
+
+
 def other_load():
     """Percentage of the processor in use before a cell starts, averaged over about three seconds."""
     if sys.platform != "win32":
@@ -126,14 +137,13 @@ def timed(jobs, repeats):
     order, wall, ticks = np.random.default_rng(0), {name: [] for name in jobs}, {name: [] for name in jobs}
     for call in jobs.values():
         call()
-    first_ticks, first_seconds = cpu_ticks(), time.process_time()
+    rate = ticks_per_second()
     for _ in range(repeats):
         for name in order.permutation(list(jobs)):
             start, start_ticks = time.perf_counter(), cpu_ticks()
             jobs[name]()
             ticks[name].append(cpu_ticks()-start_ticks)
             wall[name].append(time.perf_counter()-start)
-    rate = (cpu_ticks()-first_ticks)/max(time.process_time()-first_seconds, 1e-9)       # ticks per CPU second
     return {"ticks_per_second": rate, "wall": wall,
             "cpu": {name: [t/rate for t in values] for name, values in ticks.items()}}
 
@@ -223,9 +233,10 @@ def run(output, baseline, smoke):
     output.mkdir(parents=True, exist_ok=True)
     hashes = {**HASHES, **({"baseline build": source_hashes([baseline])[baseline]} if baseline else {})}
     machine = {"cpu": platform.processor(), "kernel": native.backend_info(), "numpy": np.__version__}
+    short = "smooth-", "qe-", "integrand-"
     for name, size, jobs in cells(load_baseline(baseline) if baseline else None, (1024, 4096) if smoke else PATHS):
         save(output, name, lambda: {"machine": machine, "path_fixings": size, "load_percent": None if smoke else other_load(),
-                                    **timed(jobs, 1 if smoke else REPEATS)}, hashes)
+                                    **timed(jobs, 1 if smoke else SHORT_REPEATS if name.startswith(short) else REPEATS)}, hashes)
 
 
 def table(output):
