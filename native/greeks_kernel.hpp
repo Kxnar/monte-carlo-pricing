@@ -98,7 +98,8 @@ struct GreeksKernel {
                 mv[k + 1] = Simd::fmadd(u, p1, Simd::fmadd(Simd::splat(static_cast<double>(k + 1)) * q, prev1, mv[k + 1]));
             }
             if constexpr (k + 2 <= DEGREE) {
-                add_greeks_powers<k + 2>(p0 * b2, p1 * b2, p0, p1, b2, u, q, c, mv);
+                const V next0 = p0 * b2;
+                add_greeks_powers<k + 2>(next0, p1 * b2, p1, next0, b2, u, q, c, mv);
             }
         }
 
