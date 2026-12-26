@@ -185,7 +185,7 @@ def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact"
             shape = (len(gaps), n)
             means = np.broadcast_to(((model.rate-model.dividend-0.5*model.volatility**2)*gaps)[:, None], shape)
             sds = np.broadcast_to(model.volatility*np.sqrt(gaps)[:, None], shape)
-            normals = rng.standard_normal(out=z_buf[:, :n]) if z_buf is not None else rng.standard_normal(shape)
+            normals = rng.standard_normal(out=z_buf) if (z_buf is not None and n == z_buf.shape[1]) else rng.standard_normal(shape)
         elif compiled:
             means, sds, normals = native.heston_block(model, contract.fixing_times, steps, n, rng, scheme)
         else:

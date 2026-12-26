@@ -47,7 +47,7 @@ def gbm_smooth_price(model, contract, n_paths, seed, backend, block_size=BLOCK):
     for start in range(0, n_paths, block_size):
         n = min(block_size, n_paths - start)
         shape = (len(gaps), n)
-        z = rng.standard_normal(out=z_buf[:, :n]) if z_buf is not None else rng.standard_normal(shape)
+        z = rng.standard_normal(out=z_buf) if (z_buf is not None and n == z_buf.shape[1]) else rng.standard_normal(shape)
         vals = conditioning.smoothed_remainder(
             model.spot, contract.strike, np.broadcast_to(mu_col, shape),
             np.broadcast_to(sd_col, shape), z, backend=backend,

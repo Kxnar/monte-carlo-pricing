@@ -740,8 +740,8 @@ class PublicBackendParityTests(unittest.TestCase):
                                     ("heston-exact", self.HESTON_MODEL, "exact"),
                                     ("heston-qe", self.HESTON_MODEL, "qe")):
             with self.subTest(case=name):
-                ref = price_with_greeks(model, self.CONTRACT, n_paths=512, seed=23, scheme=scheme, backend="numpy")
-                got = price_with_greeks(model, self.CONTRACT, n_paths=512, seed=23, scheme=scheme, backend="native")
+                ref = price_with_greeks(model, self.CONTRACT, n_paths=512, seed=23, scheme=scheme, block_size=200, backend="numpy")
+                got = price_with_greeks(model, self.CONTRACT, n_paths=512, seed=23, scheme=scheme, block_size=200, backend="native")
                 for a, b in zip((got.price, got.delta, got.gamma, got.vega),
                                 (ref.price, ref.delta, ref.gamma, ref.vega)):
                     self.assertAlmostEqual(a, b, delta=1e-10)
