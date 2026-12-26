@@ -33,6 +33,8 @@ Spot is 100.
 
 "Largest change" compares the base run with runs that refine one setting at a time: the frequency cut-off, the number of variance nodes, the width of the grid and, in case C, the upper limit on the variance. It is evidence of convergence and not a proven bound.
 
+As a separate check, varying several settings together moved the prices by up to 2.4e−10 for B and 3.4e−8 for C. Both exceed the corresponding changes above. The joint check used `h=0.075`, `chunk=32` and (frequency, variance nodes, half-range) of (1050, 60, 3.8) for B and (1550, 68, 4) for C, with `variance_max=20` for C. These differences are small relative to the simulation targets of 1e−5 and above.
+
 The step `h` of the final integral was checked afterwards, with `--grid-step`, because the ladder had left it out. Going from the 0.1 used here to 0.07 changes no price by more than 5.1e-12 in any case. Coarser steps of 0.14 and 0.2 give errors of about 4e-8 and 3e-5, the exponential fall expected of the trapezoidal rule. These runs are in `step-A.json` to `step-D.json`.
 
 ## Independent simulation

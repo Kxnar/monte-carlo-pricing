@@ -14,7 +14,8 @@ of order L. The gains are therefore of order R^2, R^3 and R^4 with the single ra
 
     R = sqrt(L) / E[V].
 
-For an Asian option E[V] is proportional to L = O(sigma^2 T), so these are the powers 1, 3/2 and 2 of
+For an Asian option with fixed relative fixing dates, as h = sigma sqrt(T) tends to zero, assume
+log(K/S) and (r-q)T are O(h). Then E[V] and L are of order h^2, giving powers 1, 3/2 and 2 of
 1 / (sigma^2 T). They need the forwards to differ by less than the noise; otherwise V has a part that
 does not shrink with it. The expansion itself needs a band narrower than the noise of log G. It says
 nothing about R < 1, where the split can be worse than plain Monte Carlo, and such cases are refused.

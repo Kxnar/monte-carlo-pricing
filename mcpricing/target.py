@@ -60,7 +60,8 @@ def price_to_error(model, contract, error, *, seed, max_paths=2**24):
     """The put and its Greeks, with a standard error of the price of about ``error``.
 
     The estimate can miss the target when the pilot saw none of the rare paths that carry the variance.
-    Its reported standard error then says so; it comes from the evaluation paths alone.
+    The evaluation paths supply an independent sampling error estimate. They can also miss rare
+    paths, and the standard error cannot detect time-stepping bias.
     """
     if not error > 0:
         raise ValueError("The error must be positive.")
@@ -86,7 +87,7 @@ def price_to_error(model, contract, error, *, seed, max_paths=2**24):
 
 
 def add_arguments(parser):
-    parser.add_argument("--error", type=float, default=1e-4, help="standard error of the price (default 0.0001)")
+    parser.add_argument("--error", type=float, default=1e-4, help="target sampling standard error of the price (default 0.0001)")
     parser.add_argument("--strike", type=float, default=100.0)
     parser.add_argument("--maturity", type=float, default=1.0, help="in years")
     parser.add_argument("--fixings", type=int, default=12, help="number of equally spaced dates in the average")
@@ -107,7 +108,7 @@ def run(args):
     start = perf_counter()
     r = price_to_error(model, AsianPut(args.strike, times, args.maturity), args.error, seed=args.seed)
     seconds = perf_counter()-start
-    print(f"Put on the average of {args.fixings} prices, strike {args.strike:g}, {args.maturity:g} years, "
+    print(f"Put on the average of {args.fixings} prices, strike {args.strike:g}, {args.maturity:g} year{'s' if args.maturity != 1 else ''}, "
           f"{'Black-Scholes' if isinstance(model, GBM) else 'Heston'}")
     for i, name in enumerate(("price", "delta", "gamma", "vega")):
         value = getattr(r, name)
@@ -117,4 +118,4 @@ def run(args):
     if r.n_paths:
         print(f"Paths: {r.n_paths:,} after a pilot of {PILOT:,}. Plain Monte Carlo would need about {r.plain_paths:.1e}.")
         if r.standard_errors[0] > 1.25*args.error:
-            print("The error is above the target: rare paths carry the variance, and the pilot saw too few of them.")
+            print("The estimated sampling standard error of the price exceeds the target by more than 25%.")

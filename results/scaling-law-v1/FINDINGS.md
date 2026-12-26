@@ -1,6 +1,6 @@
 # How the gains scale with the variance of the stock
 
-Three estimators of an Asian put use the geometric average in different ways: the textbook control variate, the split into a known part and a remainder, and the split with the remainder smoothed. [The derivation](../../docs/SPLIT_ESTIMATOR.md) says that their gains over plain Monte Carlo go as the powers -1, -3/2 and -2 of the total variance `σ²T`, and gives the constants under Black-Scholes. This is the test.
+Three estimators of an Asian put use the geometric average in different ways: the textbook control variate, the split into a known part and a remainder, and the split with the remainder smoothed. [The derivation](../../docs/SPLIT_ESTIMATOR.md) says that their gains over plain Monte Carlo scale in the small-noise limit as the powers -1, -3/2 and -2 of the total variance `σ²T`, and gives the constants under Black-Scholes. This is the test.
 
     python benchmarks/split_study.py law --output results/scaling-law-v1
     python benchmarks/split_study.py table --output results/scaling-law-v1
@@ -21,7 +21,7 @@ The contract is at the money with twelve monthly fixings, one year and no intere
 | 0.6 | 149 | 161 (0.58) | 2,885 | 2,840 (47) | 67,590 | 64,800 (710) |
 | 0.8 | 81.01 | 89.3 (0.27) | 1,057 | 1,010 (17) | 18,810 | 17,300 (220) |
 
-Nothing in the prediction is fitted. It is within 10% of the simulation everywhere, and closer at low volatility.
+The finite-volatility predictions retain the drift, strike density, geometric payoff and conditional spread moments. No constants were fitted. On this six-row Black-Scholes grid the largest relative difference from simulation was 9.26%. The limiting powers alone overstate the smoothed gain by 94% at 80% volatility. The 10% comparison does not extend to the Heston cases or to other strikes.
 
 ## Heston
 
