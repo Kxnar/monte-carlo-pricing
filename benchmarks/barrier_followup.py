@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import mcpricing.barrier as barrier
 from mcpricing.gbm import GBM
+from mcpricing.workbench_common import recorded_command
 
 V1, V2 = ROOT / "results" / "barrier-greeks-v1", ROOT / "results" / "barrier-greeks-v2"
 MODEL = GBM(spot=100.0, rate=0.03, dividend=0.01, volatility=0.25)
@@ -81,7 +82,7 @@ def write(folder, name, rows, **extra):
         writer.writeheader()
         writer.writerows(rows)
     (folder / f"{name}.json").write_text(json.dumps(dict(
-        created_utc=datetime.now(timezone.utc).isoformat(), command=sys.argv, **PROVENANCE,
+        created_utc=datetime.now(timezone.utc).isoformat(), command=recorded_command(), **PROVENANCE,
         python=platform.python_version(), numpy=np.__version__, platform=platform.platform(),
         processor=platform.processor(), threads=os.environ["OPENBLAS_NUM_THREADS"], paths=PATHS,
         **extra), indent=2) + "\n", encoding="utf-8")

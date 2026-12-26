@@ -21,13 +21,9 @@ Runtime note:
     paired with a dedicated 3-budget (2^12, 2^14, 2^16) scaling check on two
     representative contracts and a 40-repeat FD bump-size sweep at 2^14 paths.
 
-Timing lock protocol:
-    Only the dedicated interleaved timing pass acquires
-    %USERPROFILE%\\.cache\\mcpricing\\bench.lock via atomic mkdir and releases it
-    immediately in a finally block.
+The timing pass is only valid on a quiet machine; the caller has to arrange that.
 """
 import argparse
-from contextlib import contextmanager
 import csv
 from datetime import datetime, timezone
 import hashlib
@@ -54,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from mcpricing.workbench_common import recorded_command
 from mcpricing.barrier import (
     DownAndOutPut,
     barrier_put_reference,
@@ -99,7 +96,6 @@ SEED_SCALING_ROOT = 20260401
 SEED_UCURVE_ROOT = 20260501
 
 Z_95 = 1.959963984540054
-LOCK_STALE_SECONDS = 1800
 
 
 def _uniform_times(m):
@@ -151,46 +147,6 @@ def _package_versions():
         except ImportError:
             versions[name] = None
     return versions
-
-
-def _bench_lock_path():
-    userprofile = os.environ.get("USERPROFILE") or str(Path.home())
-    return Path(userprofile) / ".cache" / "mcpricing" / "bench.lock"
-
-
-@contextmanager
-def acquire_bench_lock():
-    """Atomically acquire %USERPROFILE%\\.cache\\mcpricing\\bench.lock via mkdir."""
-    lock_dir = _bench_lock_path()
-    lock_dir.parent.mkdir(parents=True, exist_ok=True)
-    acquired = False
-    while not acquired:
-        try:
-            os.mkdir(lock_dir)
-            acquired = True
-        except FileExistsError:
-            try:
-                age = time.time() - lock_dir.stat().st_mtime
-            except FileNotFoundError:
-                continue
-            if age > LOCK_STALE_SECONDS:
-                print(
-                    f"[lock] Removing stale bench.lock (age {age:.0f}s > {LOCK_STALE_SECONDS}s)",
-                    flush=True,
-                )
-                try:
-                    os.rmdir(lock_dir)
-                except OSError:
-                    time.sleep(2.0)
-            else:
-                time.sleep(2.0)
-    try:
-        yield lock_dir
-    finally:
-        try:
-            os.rmdir(lock_dir)
-        except OSError:
-            pass
 
 
 def _run_method(method, model, contract, n_paths, seed, pilot=None):
@@ -499,37 +455,34 @@ def run_study(out_dir, *, repeats=REPEATS, timing_rounds=TIMING_ROUNDS):
     _write_csv(out_dir / "trials.csv", trial_rows, list(trial_rows[0].keys()))
     print(f"      Done in {phase_times['accuracy_grid']:.2f}s ({len(trial_rows)} trial rows)", flush=True)
 
-    # 4. Dedicated interleaved timing pass under bench.lock (median + quartiles).
+    # 4. Dedicated interleaved timing pass (median + quartiles).
     print(
-        f"[4/6] Acquiring bench.lock for interleaved timing ({len(cases)} cases x {timing_rounds} rounds)...",
+        f"[4/6] Interleaved timing ({len(cases)} cases x {timing_rounds} rounds)...",
         flush=True,
     )
     t0 = time.perf_counter()
     timing_samples = {( _case_id(b, k, m), FULL_GRID_BUDGETS[0], meth ): [] for b, k, m, _ in cases for meth in METHODS}
     timing_rng = np.random.default_rng(SEED_TIMING_ROOT)
     timing_seed_counter = 0
-    with acquire_bench_lock():
-        t_lock = time.perf_counter()
-        # Brief warm-up (untimed) to populate caches and JIT/BLAS state.
-        _ = estimate_one_step_survival(MODEL, cases[0][3], n_paths=1024, seed=SEED_TIMING_ROOT - 1)
-        for rnd in range(timing_rounds):
-            for b, k, m, contract in cases:
-                cid = _case_id(b, k, m)
-                budget = FULL_GRID_BUDGETS[0]
-                pil = pilot_map[(cid, budget)][0]
-                order = list(METHODS)
-                timing_rng.shuffle(order)
-                for method in order:
-                    seed = SEED_TIMING_ROOT + 10000 + timing_seed_counter
-                    timing_seed_counter += 1
-                    ts0 = time.perf_counter()
-                    _ = _run_method(method, MODEL, contract, budget, seed, pilot=pil)
-                    elapsed = time.perf_counter() - ts0
-                    timing_samples[(cid, budget, method)].append(elapsed)
-        phase_times["bench_lock_held"] = time.perf_counter() - t_lock
+    # Brief warm-up (untimed) to populate caches and JIT/BLAS state.
+    _ = estimate_one_step_survival(MODEL, cases[0][3], n_paths=1024, seed=SEED_TIMING_ROOT - 1)
+    for rnd in range(timing_rounds):
+        for b, k, m, contract in cases:
+            cid = _case_id(b, k, m)
+            budget = FULL_GRID_BUDGETS[0]
+            pil = pilot_map[(cid, budget)][0]
+            order = list(METHODS)
+            timing_rng.shuffle(order)
+            for method in order:
+                seed = SEED_TIMING_ROOT + 10000 + timing_seed_counter
+                timing_seed_counter += 1
+                ts0 = time.perf_counter()
+                _ = _run_method(method, MODEL, contract, budget, seed, pilot=pil)
+                elapsed = time.perf_counter() - ts0
+                timing_samples[(cid, budget, method)].append(elapsed)
     phase_times["timings_total"] = time.perf_counter() - t0
     print(
-        f"      Released bench.lock (held {phase_times['bench_lock_held']:.2f}s)",
+        f"      Done in {phase_times['timings_total']:.2f}s",
         flush=True,
     )
 
@@ -762,7 +715,7 @@ def run_study(out_dir, *, repeats=REPEATS, timing_rounds=TIMING_ROUNDS):
 
     metadata = {
         "created_utc": datetime.now(timezone.utc).isoformat(),
-        "command": sys.argv,
+        "command": recorded_command(),
         "git": _git_info(),
         "machine": {
             "platform": platform.platform(),
