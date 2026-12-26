@@ -97,19 +97,21 @@ Earlier attempts remain evidence: [pilot-v1 failure](../workbench-pilot-v1/failu
 - [A controls](A-controls.json), [independent A reference runs](A-reference-runs.json), [A pooled validation](A-validation.json).
 - [B controls](B-controls.json), [paired FD ladders](B-fd.json), [randomized timing observations](B-timings.json), [B memory observations](B-memory.json).
 - [C summaries](C-summary.json); separate `C-diagnostics-heldout-*.json` files retain every reference, tuning event/candidate and history ordering.
-- [Detailed generated Markdown](report.md) and [generated HTML with full saved JSON details](report.html). The HTML is about 53 MB because it embeds the full diagnostics; this compact findings file is the primary reading path.
 - [Retained timing pilot](../workbench-pilot-v3/pilot.json) and [TRAIN selection evidence](../workbench-config-v3/training-evidence.json).
 - [Reproduction instructions](../../docs/WORKBENCH.md) and [pinned environment](../../requirements-workbench-reproduce.txt).
 
-From a source checkout, use new output names for each execution; existing evidence is never overwritten:
+### Regenerate the detailed reports
 
-```powershell
-.venv\Scripts\python.exe -m mcpricing workbench-pilot --output results/my-pilot
-.venv\Scripts\python.exe -m mcpricing workbench-freeze --pilot results/my-pilot --output results/my-config
-.venv\Scripts\python.exe -m mcpricing workbench-run --configuration results/my-config/configuration.json --output results/my-final
-.venv\Scripts\python.exe -m mcpricing workbench-report results/my-final
-mcpricing asian-price --paths 16384
-mcpricing portfolio-demo --paths 16384 --pilot-paths 4096
+The original campaign used root seed 20261012. The HTML embeds all the diagnostics and adds about 53 MB. To regenerate both reports from the recorded inputs without resampling, run these commands at the repository root. The findings file came later, so it is excluded from the original input inventory.
+
+```sh
+python -c "from shutil import copytree, ignore_patterns; copytree('results/workbench-final-v3', 'local-results/workbench-report', ignore=ignore_patterns('FINDINGS.md'))"
+python -m mcpricing workbench-report local-results/workbench-report
 ```
 
-Report regeneration reads saved artifacts and performs no new sampling or reference evaluation. Frozen loader rejection is intentional when code/docs/dependencies, configuration or retained pilot/TRAIN evidence changes.
+The SHA-256 checksums after redacting machine paths and normalizing line endings to LF identify the two generated files.
+
+| Output | SHA-256 |
+|---|---|
+| `report.md` | `58bbee75b15318030c8d00dbc446e6b6b4f05d4ccdf6bb0d2ad45c01b9fdddee` |
+| `report.html` | `175ec20dddb61233b7b7721acabc2f73f9352a2cd5727fe0ef82d1c333b260d3` |
