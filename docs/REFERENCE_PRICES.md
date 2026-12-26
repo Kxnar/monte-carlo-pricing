@@ -24,13 +24,13 @@ $$f_k(x)=\int \varphi_k\bigl(x-\log(1+e^u)\bigr)f_{k+1}(u)\,du .$$
 
 **The kink.** Applying the payoff to `f_1` would put the corner of `(K - A)^+` on the grid, and accuracy would drop to second order in the step. Conditioning on `L_2 = u` avoids it. Given `u`, `A = S_0(1+e^u)/m · e^{X_1}` is lognormal, and the expected payoff is a Black formula, which is smooth in `u`. One smooth integral over `f_2` remains.
 
-**Why the trapezoidal rule is enough.** For a function analytic in a strip and decaying at both ends, the trapezoidal rule on the whole line has an error that falls exponentially in 1/step. Every integrand here is a normal density times a smooth function. For the monthly at-the-money case the price is within 4e-13 of its converged value with 77 grid points and within 1e-14 with 92.
+**Why the trapezoidal rule is enough.** For a function analytic in a strip and decaying at both ends, the trapezoidal rule on the whole line has an error that falls exponentially in 1/step. Every integrand here is a normal density times a smooth function. The strip ends at the branch points `±iπ` of `log(1 + e^u)`, so the step is kept below 1/3 as well as below a third of the smallest standard deviation. For the monthly at-the-money case the price is within 4e-13 of its converged value with 77 grid points and within 1e-14 with 92.
 
 **Where to cut the line.** `L_k` is a log-sum-exp of a Gaussian vector. Its gradient with respect to the underlying independent normals is a weighted average of the partial-sum coefficients, so its norm is at most the standard deviation `s` of the longest partial sum. Gaussian concentration then gives `P(|L_k - E L_k| > w s) <= 2 exp(-w²/2)`, and Jensen's inequality brackets the mean:
 
 $$\log n+\text{average of the partial-sum means}\;\le\;\mathbb E L_k\;\le\;\log\mathbb E e^{L_k}.$$
 
-At `w = 9` the bound is below 1e-17 per step.
+At `w = 9` the bound is below 1e-17 per step, and the bounds of the steps add up.
 
 **Greeks.** Delta and gamma act only on the Black formula, through its spot. Vega has two parts. The Black formula contributes its own vega. The densities also depend on `σ`: with `z` the standardised return,
 
@@ -48,19 +48,21 @@ With `x = log S`, Heston's variance `v` is affine, so
 
 $$\mathbb E\left[e^{a(x_T-x_t)+bv_T}\mid v_t\right]=e^{A(\tau)+D(\tau)v_t},\qquad D'=\tfrac12\xi^2D^2-\beta D+\tfrac12(a^2-a),\quad D(0)=b,$$
 
-with `β = κ - ρξa` and `A' = (r - q)a + κθD`. With `d = sqrt(β² - ξ²(a² - a))`, `D_± = (β ± d)/ξ²` and `g = (b - D_-)/(b - D_+)`,
+with `β = κ - ρξa` and `A' = (r - q)a + κθD`. With `d = sqrt(β² - ξ²(a² - a))` and `c = β - ξ²b - d`, the solution is
 
-$$D(\tau)=\frac{D_--D_+ge^{-d\tau}}{1-ge^{-d\tau}},\qquad\int_0^\tau D=D_-\tau-\frac{2}{\xi^2}\log\frac{1-ge^{-d\tau}}{1-g}.$$
+$$R(\tau)=1+\frac c2\,\frac{1-e^{-d\tau}}d,\qquad D(\tau)=\frac1{\xi^2}\left(\beta-d-\frac{c\,e^{-d\tau}}{R(\tau)}\right),\qquad\int_0^\tau D=\frac{(\beta-d)\tau-2\log R(\tau)}{\xi^2}.$$
+
+Written this way nothing divides by `d` except in `(1 - e^{-dτ})/d`, which tends to `τ`. The usual form divides by zero when the two roots of the quadratic coincide.
 
 The log of the geometric average is `Σ x(t_k) / m`. Working back from the last fixing, the return on interval k carries weight `(m - k + 1)/m`, and the end value of `D` on one interval is the start value `b` on the one before. The transform is exact for any fixing dates (Kim and Wee, 2014).
 
-**The logarithm.** Heston formulas are known for jumping to the wrong branch of the complex logarithm, which gives plausible but wrong prices. The correct value is the one continuous in `τ`. If `|g| < 1`, both `1 - g e^{-dτ}` and `1 - g` stay in the right half-plane, so the difference of principal logarithms is continuous. If `|g d τ| <= |1 - g|/2`, the ratio stays within 1/2 of one, because `|1 - e^{-w}| <= |w|` when `Re w >= 0`. If neither holds the interval is halved. The exponent, not only its exponential, is tested against direct integration of the equations.
+**The logarithm.** Heston formulas are known for jumping to the wrong branch of the complex logarithm, which gives plausible but wrong prices. The correct value is the one continuous in `τ`. If `|c|τ <= 1`, then `R` stays within 1/2 of one, because `|1 - e^{-w}| <= |w|` when `Re w >= 0`. If `g = c/(c + 2d)` lies in the unit disc, write `R = (1 - g e^{-dτ})/(1 - g)`. Both factors stay in the right half-plane, so the difference of their principal logarithms is continuous. If neither holds the interval is halved. The exponent, not only its exponential, is tested against direct integration of the equations.
 
 **From transform to price.** `E[(K - G)^+] = K - E[min(G, K)]`, and Lewis's contour gives
 
 $$\mathbb E[\min(G,K)]=\frac{\sqrt{S_0K}}{\pi}\int_0^\infty\operatorname{Re}\frac{e^{-iuk}\,\phi(u-\tfrac i2)}{u^2+\tfrac14}\,du,\qquad k=\log\frac K{S_0}.$$
 
-The nearest poles are at distance 1/2, so a step `h` costs `exp(-π/h)`.
+The integrand decays like `exp(-cu)` with `c` proportional to the variance, which can take thousands of points. Substituting `u = sinh(t)/2` makes the decay double exponential. The poles at `±i/2` move to `t = ±iπ/2`, so the integrand is still analytic in a strip around the real axis and the trapezoidal rule still converges exponentially: halving the step about squares the error. The step is halved until the price moves by less than 1e-9 of the spot. For cases A to C at the money that takes 74 to 153 points, and at strike 60 up to 2,313. Boyarchenko and Levendorskiĭ (2019) study this substitution, for the Heston model among others.
 
 **Checks.** European prices agree with QuantLib to 1e-9 in the tests. For the geometric Asian, QuantLib's engine stops its integral at 100 by default. In a case with little mean reversion and high volatility of variance (Andersen's case I, twelve fixings) that is worth 0.016 on a price of 3.50. With the limit at 400 the two agree to 1e-5.
 
@@ -94,5 +96,6 @@ Choosing `γ² = κ² + 2ξ²c` cancels `I` exactly. This `γ` equals the `d` of
 - A. Černý and I. Kyriakou (2011), [An improved convolution algorithm for discretely sampled Asian options](https://openaccess.city.ac.uk/id/eprint/12180/), *Quantitative Finance* 11(3).
 - B. Kim and I.-S. Wee (2014), Pricing of geometric Asian options under Heston's stochastic volatility model, *Quantitative Finance* 14(10).
 - M. Broadie and Ö. Kaya (2006), Exact simulation of stochastic volatility and other affine jump diffusion processes, *Operations Research* 54(2).
+- S. Boyarchenko and S. Levendorskiĭ (2019), [SINH-acceleration: efficient evaluation of probability distributions, option pricing, and Monte-Carlo simulations](https://arxiv.org/abs/1808.05295), *International Journal of Theoretical and Applied Finance* 22(3).
 - A. Lewis (2001), A simple option formula for general jump-diffusion and other exponential Lévy processes.
 - L. Andersen (2008), Simple and efficient simulation of the Heston stochastic volatility model, *Journal of Computational Finance* 11(3).

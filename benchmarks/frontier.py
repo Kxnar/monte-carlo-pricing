@@ -2,6 +2,7 @@
 
     python benchmarks/frontier.py run --output DIR [--problems B-100 ...]
     python benchmarks/frontier.py table --output DIR
+    python benchmarks/frontier.py targets --output DIR
 
 One run prices one contract from nothing: exact means, pilot, simulation. Its time
 is the sum, and the part spent before the evaluation paths is stored separately.
@@ -9,32 +10,38 @@ The error of a method at a budget is the root mean square over independent runs 
 (estimate - deterministic reference). Runs of all methods and budgets are taken in a
 random order fixed by a seed, so that slow drifts of the machine hit all alike.
 
-Methods as in split_study.py. ``recursion`` is the deterministic calculation at a
+Methods as in split_study.py. ``rqmc`` is smooth on Sobol' points
+(mcpricing.smooth_qmc): 8 scrambled point sets that share the budget, and under Heston
+the qe scheme in place of exact variances. ``recursion`` is the deterministic calculation at a
 ladder of settings, each finer than the last; its error is measured against the
 recorded reference, whose own accuracy is between 3e-12 and 3e-8.
 
-All methods run in NumPy on one thread. Heston uses exact variances at one step per
-month; the time-stepping bias this leaves is part of the measured error.
-Timings are only valid on a quiet machine.
+All methods run in NumPy on one thread. Heston uses one variance step per month; the
+time-stepping bias this leaves is part of the measured error.
+Timings are only valid on a quiet machine. CPU seconds are stored too: their mean over the
+runs does not count time spent waiting for a core. A single value is rounded to 1/64 s.
 """
 import argparse
 import json
 import math
 from pathlib import Path
 import sys
-from time import perf_counter
+from time import perf_counter, process_time
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from split_study import BLOCK, METHODS, Problem
+from split_study import BLOCK, METHODS as SIMULATIONS, Problem
 from mcpricing.convolution import asian_put_reference
 from mcpricing.heston_asian_reference import heston_asian_put_references
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.smooth_qmc import price_asian_smooth_rqmc
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 ROOT_SEED = 20261229
 PROBLEMS = {"monthly-K100": ("monthly-K100", 100.), "stress-52": ("stress-52", 100.), "B-100": ("B", 100.),
             "B-80": ("B", 80.), "C-100": ("C", 100.), "C-80": ("C", 80.)}
-BUDGETS = tuple(2**k for k in (10, 12, 14, 16, 18))
+BUDGETS = tuple(2**k for k in (10, 12, 14, 16))
+METHODS = (*SIMULATIONS, "rqmc")
+POINT_SETS = 8
 RUNS = 32                                                                # of each method at each budget
 PILOT_BLOCKS = 4                                                         # 2^14 paths
 RECURSION_RUNS = 5
@@ -46,7 +53,13 @@ HESTON_LADDER = tuple(dict(frequency=f, variance_nodes=n, half_range=r)
 def estimate(name, method, budget, run):
     """(price, standard error, seconds before the evaluation paths, all seconds)."""
     case, strike = PROBLEMS[name]
-    rng = np.random.default_rng(stable_seed(ROOT_SEED, name, method, budget, run, "evaluation"))
+    seed = stable_seed(ROOT_SEED, name, method, budget, run, "evaluation")
+    if method == "rqmc":
+        problem = Problem(case, (strike,))
+        start = perf_counter()
+        result = price_asian_smooth_rqmc(problem.model, problem.contracts[0], budget//POINT_SETS, POINT_SETS, seed)
+        return result.price, result.standard_error, None, perf_counter()-start
+    rng = np.random.default_rng(seed)
     pilot = np.random.default_rng(stable_seed(ROOT_SEED, name, method, budget, run, "pilot"))
     start = perf_counter()
     problem = Problem(case, (strike,))
@@ -101,12 +114,14 @@ def run(name, folder):
     rows, start = [], perf_counter()
     for i in order:
         method, budget, r = jobs[i]
+        cpu = process_time()
         values = recursion(name, ladder[budget]) if method == "recursion" else estimate(name, method, budget, r)
-        rows.append((method, budget, r, *values))
+        rows.append((method, budget, r, *values, process_time()-cpu))
     write_json(path, dict(problem=name, reference=reference, ladder=ladder, budgets=BUDGETS,
-                          columns=("method", "budget", "run", "price", "standard_error", "setup_seconds", "seconds"),
+                          columns=("method", "budget", "run", "price", "standard_error", "setup_seconds", "seconds",
+                                   "cpu_seconds"),
                           rows=rows, wall_seconds=perf_counter()-start, root_seed=ROOT_SEED,
-                          command=" ".join(sys.argv), environment=environment_metadata()))
+                          command=recorded_command(), environment=environment_metadata()))
     print(f"{name} {perf_counter()-start:.0f}s", flush=True)
 
 
@@ -124,24 +139,76 @@ def summarise(record):
                             rmse=math.sqrt(square.mean()), rmse_low=float(low), rmse_high=float(high),
                             mean_standard_error=float(part[:, 1].mean()),
                             setup_seconds=float(np.median(part[:, 2])), seconds=float(np.median(part[:, 3])),
-                            seconds_low=float(np.quantile(part[:, 3], .25)), seconds_high=float(np.quantile(part[:, 3], .75))))
+                            seconds_low=float(np.quantile(part[:, 3], .25)),
+                            seconds_high=float(np.quantile(part[:, 3], .75)),
+                            cpu_seconds=float(part[:, 4].mean())))
     return out
+
+
+def time_to(summary, target):
+    """Method -> (seconds to a root-mean-square error of target, whether that is inside the measured range).
+
+    Simulations: the error is c/sqrt(paths) with c from all runs of the method, at least the smallest
+    budget; beyond the largest budget the time after set-up grows in proportion to the paths. Sobol' points:
+    interpolated between budgets, None when no budget is accurate enough. Recursion: the first
+    setting that is accurate enough. A time-stepping bias near the target is not modelled.
+    """
+    out = {}
+    for method in (*METHODS, "recursion"):
+        part = [r for r in summary if r["method"] == method]
+        budgets, seconds, errors = (np.array([r[k] for r in part]) for k in ("budget", "seconds", "rmse"))
+        if method == "recursion":
+            good = [(t, True) for t, e in zip(seconds, errors) if e <= target]
+            out[method] = good[0] if good else None
+        elif method == "rqmc":
+            errors = np.minimum.accumulate(errors)
+            out[method] = None if errors[-1] > target else (
+                float(np.exp(np.interp(-math.log(target), -np.log(errors), np.log(seconds)))), True)
+        else:
+            paths = max(np.mean(budgets*errors**2)/target**2, budgets[0])
+            if paths <= budgets[-1]:
+                out[method] = float(np.exp(np.interp(math.log(paths), np.log(budgets), np.log(seconds)))), True
+            else:
+                setup = part[-1]["setup_seconds"]
+                out[method] = setup+(seconds[-1]-setup)*paths/budgets[-1], False
+    return out
+
+
+def targets_table(records, targets=(1e-2, 1e-3, 1e-4, 1e-5)):
+    """Markdown: seconds to each error; a value in brackets needs more paths than were run."""
+    def cell(entry):
+        if entry is None:
+            return "not reached"
+        text = f"{entry[0]:,.0f}" if entry[0] >= 99.5 else f"{entry[0]:.2g}"
+        if entry[0] > 3600:
+            text = "over 1 h"
+        return text if entry[1] else f"({text})"
+    print("| contract | error | " + " | ".join((*METHODS, "recursion")) + " |\n|" + "---|"*(len(METHODS)+3))
+    for record in records:
+        summary = summarise(record)
+        for target in targets:
+            print(f"| {record['problem']} | {target:.0e} | " + " | ".join(map(cell, time_to(summary, target).values())) + " |")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stage", choices=("run", "table"))
+    parser.add_argument("stage", choices=("run", "table", "targets"))
     parser.add_argument("--problems", nargs="+", choices=PROBLEMS, default=list(PROBLEMS))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    for name in args.problems:
-        if args.stage == "run":
+    if args.stage == "run":
+        for name in args.problems:
             run(name, args.output)
-            continue
-        for r in summarise(json.loads((args.output/f"frontier-{name}.json").read_text(encoding="utf-8"))):
+        return
+    records = [json.loads((args.output/f"frontier-{name}.json").read_text(encoding="utf-8")) for name in args.problems]
+    if args.stage == "targets":
+        targets_table(records)
+        return
+    for record in records:
+        for r in summarise(record):
             print(f"{r['problem']:13s} {r['method']:10s} {r['budget']:7d} rmse {r['rmse']:.2e} [{r['rmse_low']:.1e}, "
                   f"{r['rmse_high']:.1e}] se {r['mean_standard_error']:.1e} | {r['seconds']:.4f} s "
-                  f"[{r['seconds_low']:.4f}, {r['seconds_high']:.4f}] setup {r['setup_seconds']:.4f}")
+                  f"[{r['seconds_low']:.4f}, {r['seconds_high']:.4f}] setup {r['setup_seconds']:.4f} cpu {r['cpu_seconds']:.4f}")
 
 
 if __name__ == "__main__":

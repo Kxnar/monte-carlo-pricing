@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mcpricing.gbm import AsianPut
 from mcpricing.heston import Heston, heston_geometric_put, log_geometric_transform
 from mcpricing.heston_asian_reference import heston_asian_put_references
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 ROOT_SEED = 20261225
 MONTHLY, DECADE = tuple(i/12 for i in range(1, 13)), tuple(i/12 for i in range(1, 121))
@@ -99,7 +99,7 @@ def main():
         prices = {h: heston_asian_put_references(model, times, strikes, **base, h=h).prices for h in GRID_STEPS}
         change = {h: float(np.max(np.abs(np.subtract(p, prices[GRID_STEPS[-1]])))) for h, p in prices.items()}
         write_json(path, dict(case=args.case, strikes=strikes, settings=base, prices=prices, change_from_finest=change,
-                              command=" ".join(sys.argv), environment=environment_metadata()))
+                              command=recorded_command(), environment=environment_metadata()))
         print(args.case, change)
         return
     runs = []
@@ -121,7 +121,7 @@ def main():
         print(args.case, substeps, "steps, z", checks[-1]["z"].round(2), "se", error.round(6), flush=True)
     record = dict(case=args.case, model=model.__dict__, feller_ratio=model.feller_ratio, fixing_times=times,
                   strikes=strikes, prices=best, largest_change=spread, runs=runs, simulation=checks,
-                  root_seed=ROOT_SEED, command=" ".join(sys.argv), environment=environment_metadata())
+                  root_seed=ROOT_SEED, command=recorded_command(), environment=environment_metadata())
     if args.case == "D":
         forward = model.spot*np.mean(np.exp((model.rate-model.dividend)*np.array(times)))
         calls = best+math.exp(-model.rate*times[-1])*(forward-np.array(strikes))

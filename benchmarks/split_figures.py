@@ -1,9 +1,10 @@
 """Figures for the split estimator and the timed experiment.
 
-    python benchmarks/split_figures.py --split results/split-v1 --frontier results/frontier-v1
+    python benchmarks/split_figures.py --law results/scaling-law-v1 --split results/split-v1 --frontier results/frontier-v1
 
-DIR/law.svg        gains of the three estimators against sigma^2 T, predicted and simulated
+DIR/law.svg        gains of the three estimators against the total variance, predicted and simulated
 DIR/variance.svg   variance per path against plain Monte Carlo, every case and strike
+DIR/coverage.svg   how often a 95% interval holds, against the expected number of paths in the band
 DIR/frontier.svg   error against seconds, set-up included. The three-control and unsmoothed
                    split estimators are left out for legibility; `frontier.py table` prints them.
 """
@@ -21,6 +22,7 @@ from split_study import CASES, METHODS
 
 LINES = {"plain": ("#666666", "o", "plain Monte Carlo"), "geometric": ("#257de0", "s", "geometric control"),
          "split": ("#f47230", "D", "split"), "smooth": ("#00b894", "^", "split, smoothed"),
+         "rqmc": ("#f47230", "D", "smoothed, Sobol' points"),
          "recursion": ("#6a4ce2", "v", "deterministic recursion")}
 TITLES = {"monthly-K100": "GBM, monthly, K = 100", "stress-52": "GBM, 52 fixings, K = 100",
           "B-100": "Heston B, K = 100", "B-80": "Heston B, K = 80",
@@ -37,21 +39,27 @@ def handle(method, **options):
 
 
 def law(folder):
-    data = load(folder/"law-gbm.json")
-    x = np.array([r["volatility"]**2 for r in data["rows"]])*data["contract"]["maturity"]
-    figure, axis = plt.subplots(figsize=(6.6, 4.2))
-    for i, (method, power) in enumerate(zip(data["methods"], ("-1", "-3/2", "-2"))):
-        colour, marker, name = LINES[method]
-        predicted, simulated = ([r[k][i] for r in data["rows"]] for k in ("predicted", "simulated"))
-        axis.loglog(x, predicted, color=colour, lw=2)
-        axis.loglog(x, simulated, marker, color=colour, ms=7, markeredgecolor="white", markeredgewidth=1.2)
-        axis.annotate(f"{name}, power {power}", (x[1], simulated[1]), (9, 6), textcoords="offset points",
-                      fontsize=8.5, color="#191919")
-    axis.set_title("Variance reduction against plain Monte Carlo, at the money, GBM", loc="left", fontsize=10)
-    axis.set_xlabel("volatility² × maturity")
-    axis.set_ylabel("times less variance per path")
-    finish(figure, [Line2D([], [], color="#666666", lw=2, label="predicted, nothing fitted"),
-                    Line2D([], [], color="#666666", marker="o", ls="", label="simulated")], folder/"law.svg")
+    figure, axes = plt.subplots(1, 3, figsize=(10, 4.1), sharex=True, sharey=True)
+    titles = ("Black-Scholes, volatility 5% to 80%", "Heston B, variance × 1/256 to 4", "Heston C, variance × 1/256 to 4")
+    for axis, name, title in zip(axes, ("gbm", "B", "C"), titles):
+        data = load(folder/f"law-{name}.json")
+        x = np.array([r["total_variance"] for r in data["rows"]])
+        for i, (method, power) in enumerate(zip(data["methods"], (-1, -1.5, -2))):
+            colour, marker, _ = LINES[method]
+            gain, error = (np.array([r[k][i] for r in data["rows"]]) for k in ("simulated", "simulated_error"))
+            if name == "gbm":
+                axis.loglog(x, [r["predicted"][i] for r in data["rows"]], color=colour, lw=2)
+            else:                                                        # the power through the three smallest sizes
+                constant = np.average(np.log(gain[:3]/x[:3]**power), weights=(gain[:3]/error[:3])**2)
+                axis.loglog(x, np.exp(constant)*x**power, color=colour, lw=1.5, ls="--")
+            axis.loglog(x, gain, marker, color=colour, ms=7, markeredgecolor="white", markeredgewidth=1.2)
+        axis.set_title(title, loc="left", fontsize=9.5, color="#191919")
+        axis.set_xlabel("total variance up to maturity")
+        axis.minorticks_off()
+    axes[0].set_ylabel("times less variance per path")
+    finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")]
+           + [Line2D([], [], color="#666666", lw=2, label="predicted, nothing fitted"),
+              Line2D([], [], color="#666666", lw=1.5, ls="--", label="powers -1, -3/2, -2")], folder/"law.svg")
 
 
 def variance(folder):
@@ -67,25 +75,53 @@ def variance(folder):
                       markeredgecolor="white", markeredgewidth=1.2)
     axis.set_yticks(y, [name for name, _ in rows])
     axis.grid(axis="y", visible=False)
+    axis.minorticks_off()
     axis.set_title("How many times less variance per path than plain Monte Carlo", loc="left", fontsize=10)
     axis.set_xlabel("variance reduction (cost per path not included)")
     finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")], folder/"variance.svg")
 
 
+def coverage(folder):
+    hits, rates = [], []
+    for case in CASES:
+        band, data = load(folder/f"band-{case}.json"), load(folder/f"coverage-{case}.json")
+        for share, (split, smooth) in zip(band["share"], data["coverage"]):
+            hits += [share*n for n in data["sample_sizes"]]
+            rates += [(100*a, 100*b) for a, b in zip(split, smooth)]
+    figure, axis = plt.subplots(figsize=(6.6, 4))
+    axis.axhline(95, color="#666666", lw=1, ls="--")
+    for method, values in zip(("split", "smooth"), np.array(rates).T):
+        colour, marker, _ = LINES[method]
+        axis.semilogx(hits, values, marker, color=colour, ms=7, markeredgecolor="white", markeredgewidth=1)
+    axis.minorticks_off()
+    axis.set_ylim(0, 102)
+    axis.set_title("How often a nominal 95% interval contains the price", loc="left", fontsize=10)
+    axis.set_xlabel("expected number of simulated paths in the band G < K < A")
+    axis.set_ylabel("coverage, % of 1,000 repeats")
+    finish(figure, [handle(m, ls="") for m in ("split", "smooth")], folder/"coverage.svg")
+
+
 def frontier(folder):
     figure, axes = plt.subplots(2, 3, figsize=(10, 6.2), sharex=True, sharey=True)
-    shown = ("plain", "geometric", "smooth", "recursion")
+    shown = ("plain", "geometric", "smooth", "rqmc", "recursion")
     for axis, name in zip(axes.flat, PROBLEMS):
         rows = summarise(load(folder/f"frontier-{name}.json"))
         for method in shown:
             part = [r for r in rows if r["method"] == method]
             colour, marker, _ = LINES[method]
+            if part[0]["rmse"] < 2e-9:                                   # below the axis from its first setting
+                axis.plot(part[0]["seconds"], 1e-9, marker=marker, color=colour, ms=7, clip_on=False, zorder=5)
+                axis.annotate(f"error {part[0]['rmse']:.0e} after {1000*part[0]['seconds']:.2g} ms",
+                              (part[0]["seconds"], 1e-9), xytext=(7, 5), textcoords="offset points", fontsize=8,
+                              color="#666666")
+                continue
             axis.loglog([r["seconds"] for r in part], [max(r["rmse"], 1e-14) for r in part], color=colour,
                         marker=marker, lw=2, ms=5)
             axis.fill_between([r["seconds"] for r in part], [max(r["rmse_low"], 1e-14) for r in part],
                               [max(r["rmse_high"], 1e-14) for r in part], color=colour, alpha=.12, lw=0)
         axis.set_title(TITLES[name], fontsize=9.5, loc="left", color="#191919")
         axis.minorticks_off()
+        axis.set_ylim(1e-9, 100)
     for axis in axes[1]:
         axis.set_xlabel("seconds, set-up included")
     for axis in axes[:, 0]:
@@ -96,12 +132,15 @@ def frontier(folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--law", type=Path)
     parser.add_argument("--split", type=Path)
     parser.add_argument("--frontier", type=Path)
     args = parser.parse_args()
+    if args.law:
+        law(args.law)
     if args.split:
-        law(args.split)
         variance(args.split)
+        coverage(args.split)
     if args.frontier:
         frontier(args.frontier)
 

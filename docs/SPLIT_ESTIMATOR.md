@@ -1,6 +1,6 @@
 # Splitting an Asian put into a known part and a small remainder
 
-The usual way to price an arithmetic Asian option by simulation is to use the geometric Asian option as a control variate. This note explains how much that can gain and where the gain ends, and derives a better use of the same information. The code is in `mcpricing/conditioning.py`. The measurements are in `results/split-v1`.
+The usual way to price an arithmetic Asian option by simulation is to use the geometric Asian option as a control variate. This note explains how much that can gain and where the gain ends, and derives a better use of the same information. The code is in `mcpricing/conditioning.py`. The measurements are in [`results/split-v1`](../results/split-v1/FINDINGS.md).
 
 Notation: `A` and `G` are the arithmetic and geometric averages of the stock at the fixings `t_1 < ... < t_m = T`, and `K` is the strike. Discounting is left out of the formulas.
 
@@ -28,7 +28,7 @@ This is Curran's (1994) conditioning argument. The lower bound is the one of Rog
 
 $$\frac1{2\pi i}\int_{c-i\infty}^{c+i\infty}\frac{e^{z(Y-k)}}z\,dz=1_{Y>k},$$
 
-and for `c < 0` the same integral is `-1{Y < k}`. Multiplying by `K - A` and taking expectations leaves two transforms, `E[e^{zY}]` and `E[S_j e^{zY}]`. Both are exponentials of weighted sums of log-returns, so the backward recursion of `heston.py` gives them. The factor `S_j` adds one to the weight of every return up to fixing `j`. The step `h` of the trapezoidal rule costs `exp(-2π|c|/h)`.
+and for `c < 0` the same integral is `-1{Y < k}`. Multiplying by `K - A` and taking expectations leaves two transforms, `E[e^{zY}]` and `E[S_j e^{zY}]`. Both are exponentials of weighted sums of log-returns, so the backward recursion of `heston.py` gives them. The factor `S_j` adds one to the weight of every return up to fixing `j`. The integral is computed after the substitution `u = sinh(t)/2`, as in section 2 of [REFERENCE_PRICES.md](REFERENCE_PRICES.md).
 
 These transforms need moments slightly outside the range that always exists. The Riccati equation then blows up in finite time. The time of the blow-up is known in closed form, and the code refuses parameters that reach it.
 
@@ -62,15 +62,28 @@ Divided into the variance of the payoff, which is of order `(σ√T)²`, these g
 
 $$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2}.$$
 
-`predicted_gains` computes the constants. There is nothing to fit. Here is the at-the-money case with twelve monthly fixings, one year and no interest (`results/split-v1/law-gbm.json`, 2^20 paths per row, jackknife standard errors):
+`predicted_gains` computes the constants. There is nothing to fit. Here is the at-the-money case with twelve monthly fixings, one year and no interest ([`results/scaling-law-v1`](../results/scaling-law-v1/FINDINGS.md), 2^20 paths per row, jackknife standard errors):
 
-| Volatility | Control: predicted, simulated | Split: predicted, simulated | Smoothed: predicted, simulated |
-|---:|---:|---:|---:|
-@@TABLE@@
+| Volatility | Control, predicted | simulated | Split, predicted | simulated | Smoothed, predicted | simulated |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5% | 23,160 | 23,230 (94) | 7,576,000 | 7,700,000 (400,000) | 2,109,000,000 | 2,090,000,000 (26,000,000) |
+| 10% | 5,765 | 5,860 (19) | 909,800 | 870,000 (36,000) | 126,600,000 | 126,000,000 (1,300,000) |
+| 20% | 1,427 | 1,469 (6.3) | 105,100 | 105,000 (3,200) | 7,312,000 | 7,430,000 (76,000) |
+| 40% | 347 | 366 (1.2) | 11,280 | 10,800 (280) | 393,300 | 387,000 (4,200) |
+| 60% | 149 | 161 (0.58) | 2,885 | 2,840 (47) | 67,590 | 64,800 (710) |
+| 80% | 81.01 | 89.3 (0.27) | 1,057 | 1,010 (17) | 18,810 | 17,300 (220) |
 
-![Predicted and simulated gains](../results/split-v1/law.svg)
+![Predicted and simulated gains](../results/scaling-law-v1/law.svg)
 
-Terms of relative order `σ√T` are dropped, and at 80% volatility the prediction is still within 10%. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
+The prediction drops terms of higher order in `σ√T`. It is off by at most 10%, at 80% volatility. The calculation also covers strikes away from the money, uneven dates, interest and dividends. On the five contracts of the workbench, at one strike each, it is within 17% of the simulated gain for the control, 7% for the split and 11% for the smoothed split.
+
+The powers themselves need the carry `(r - q)T` to be small against `σ√T`. With a fixed carry and a falling volatility, the forward prices at the fixings differ by more than the noise does. The gap between the averages then has a part that does not shrink, and the gains grow more slowly than the powers say. `predicted_gains` includes this.
+
+I derived these orders here. A second derivation, made without sight of the code, gave the same orders and constants. A short literature search did not turn them up, but they may well be known.
+
+**Under Heston.** Multiply `v_0` and `θ` by `λ` and `ξ` by `√λ`. The equation for `v` is then solved by `λ` times the old variance path, so every log-return has a random part of order `√λ`, and `V` is of order `λ`. The steps above go through with `λ` in the place of `σ²T`, provided the moments of `V` they use are finite. The powers are the same. The constants are not: they now contain moments of the random total variance, and there is no closed formula for them here.
+
+The simulations agree, but the approach can be slow. For the smoothed split in case B, the slope is between -1.97 and -2.08 over a factor of 1,024 in variance. In case C, with correlation -0.9 and a very volatile variance, the slopes reach -0.92 and -1.94 only at the smallest sizes. At its actual size the control's gain there falls with a power between -0.5 and -0.7, so it fades more slowly than the law says.
 
 ## 5. What is unbiased, and for what
 
@@ -80,6 +93,7 @@ Terms of relative order `σ√T` are dropped, and at 80% volatility the predicti
 
 ## 6. Where it stops working
 
+- **The split without smoothing, in small samples.** If no path lands in the band, the sample variance is zero. The error bar can be trusted only when several dozen paths are expected there. In case C at strike 120 one path in 9,500 reaches it, and a 95% interval from 256 paths holds 2% of the time. Smoothing gives every path a positive value and repairs most of this ([measurements](../results/split-v1/FINDINGS.md)).
 - **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.
 - **Long maturities.** `V` grows with `T`, the band widens and the gain falls.
 - **When a deterministic price is available.** The recursions of [REFERENCE_PRICES.md](REFERENCE_PRICES.md) overtake any simulation once a small enough error is wanted. Under GBM they win at every error level.

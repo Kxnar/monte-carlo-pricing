@@ -22,7 +22,7 @@ from mcpricing.gbm import AsianPut
 from mcpricing.heston import heston_geometric_put
 from mcpricing.heston_paths import SCHEMES, _euler, _qe, _trapezoid, exact_variance
 from mcpricing.mlmc import fit_rate
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 STEPS = (128, 64, 32, 16, 8, 4)
 QUANTITIES = ("S_T", "v_T", "European put")
@@ -90,7 +90,7 @@ def main():
                     f"{row['weak_order']:.2f} ({row['weak_order_error']:.2f})"
                 print(case, scheme, row["quantity"], "order", order, "| bias/SE",
                       *(f"{b:+.5f}/{e:.5f}" for b, e in zip(row["bias"][::-1], row["standard_error"][::-1])), flush=True)
-    write_json(args.output, dict(paths=PATHS, results=rows, command=" ".join(sys.argv), environment=environment_metadata()))
+    write_json(args.output, dict(paths=PATHS, results=rows, command=recorded_command(), environment=environment_metadata()))
 
 
 if __name__ == "__main__":

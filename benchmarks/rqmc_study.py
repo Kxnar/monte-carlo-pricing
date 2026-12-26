@@ -22,6 +22,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -60,7 +61,11 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 HASHED = ("benchmarks/rqmc_study.py", "mcpricing/qmc.py", "mcpricing/asian.py", "mcpricing/gbm.py",
           "mcpricing/convolution.py", "mcpricing/workbench.py", "mcpricing/data/joe_kuo_260.txt")
 # Hashed on import, so a file edited during a long run cannot be recorded as the one that ran.
-SOURCE_SHA256 = {name: file_hash(REPOSITORY / name) for name in HASHED}
+def source_hashes(names):
+    return {name: file_hash(REPOSITORY / name) for name in names}
+
+
+SOURCE_SHA256 = source_hashes(HASHED)
 
 
 def seed_for(stream, case_id, source, n):
@@ -69,12 +74,12 @@ def seed_for(stream, case_id, source, n):
     return np.random.SeedSequence(ROOT_SEED, spawn_key=key)
 
 
-def provenance():
+def provenance(hashes=SOURCE_SHA256):
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPOSITORY, capture_output=True, text=True)
-    return {"command": [Path(sys.executable).name, "-m", "benchmarks.rqmc_study", *sys.argv[1:]],
+    return {"command": [Path(sys.executable).name, "-m", f"benchmarks.{Path(sys.argv[0]).stem}", *sys.argv[1:]],
             "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "commit": commit.stdout.strip(),
-            "source_sha256": SOURCE_SHA256,
+            "source_sha256": hashes,
             "python": platform.python_version(), "numpy": np.__version__,
             "platform": platform.platform(), "processor": platform.processor(),
             "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS"),
@@ -189,7 +194,7 @@ def interval_counts(errors, size):
 @contextmanager
 def bench_lock():
     """Machine-wide timing lock: an atomically created directory, always removed."""
-    path = Path.home() / ".cache" / "mcpricing" / "bench.lock"
+    path = Path(tempfile.gettempdir()) / "mcpricing-bench.lock"
     while True:
         try:
             path.mkdir()
@@ -246,13 +251,13 @@ def run_timings(smoke, lock_held):
                       for (c, n, m, _), s in zip(jobs, seconds)]}
 
 
-def save(path, name, call):
+def save(path, name, call, hashes=SOURCE_SHA256):
     """Write name.json once; a failure is recorded beside it and retried on the next run."""
     target = path / f"{name}.json"
     if target.exists():
         print(f"skip {target}", flush=True)
         return
-    record = provenance()
+    record = provenance(hashes)
     start = time.perf_counter()
     try:
         result = call()

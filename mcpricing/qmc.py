@@ -314,32 +314,58 @@ class RQMCEstimate:
     randomisation_estimates: tuple
 
 
-def randomisation_means(model, contract, n_points, n_randomisations, seed, construction, block_size=4096):
-    """Mean arithmetic and geometric discounted payoff of each randomisation: two arrays."""
+def _estimate(values, n_points, n_fixings, confidence, coefficient=None):
+    """Price, standard error and Student-t interval from one value per randomisation."""
+    R = len(values)
+    price, error = float(values.mean()), float(values.std(ddof=1) / math.sqrt(R))
+    half = student_t_critical(R - 1, confidence) * error
+    return RQMCEstimate(price, error, (price - half, price + half), R - 1, R, int(n_points * R),
+                        int(n_points * R) * n_fixings, coefficient, tuple(values.tolist()))
+
+
+def randomised_means(integrand, dimension, n_points, n_randomisations, seed, block_size=4096):
+    """Averages of one or more functions of standard normals over independent scrambled point sets.
+
+    ``integrand`` maps normals of shape (paths, dimension) to a sequence of k arrays with one
+    value per path. The result has shape (k, n_randomisations); each column is one independent
+    observation and is unbiased for the k expectations.
+    """
     _validate_int(n_points, "Point count", 1)
     _validate_int(n_randomisations, "Randomisation count", 2)
     _validate_int(block_size, "Block size", 1)
     if block_size & (block_size - 1):
         raise ValueError("Block size must be a power of two.")
-    times = contract.fixing_times
-    A_T = np.ascontiguousarray(brownian_matrix(times, construction).T)
-    V = sobol_direction_numbers(len(times), reversed_bits=True)
+    V = sobol_direction_numbers(dimension, reversed_bits=True)
     # Block b holds the points b ^ i, and Gray codes are linear under XOR, so every block is the
     # first one XORed with the single row of its first point.
     first_block = _sobol_rows(V, min(n_points, block_size))
     offsets = [_sobol_rows(V, 1, start) for start in range(0, n_points, block_size)]
     if not isinstance(seed, np.random.SeedSequence):
         seed = np.random.SeedSequence(seed)
-    sums = np.zeros((2, n_randomisations))
-    for r, child in enumerate(seed.spawn(n_randomisations)):
+    means = []
+    for child in seed.spawn(n_randomisations):
         rng = np.random.default_rng(child)
-        column_seeds = rng.integers(0, 1 << 32, size=(1, len(times)), dtype=np.uint32)
+        column_seeds = rng.integers(0, 1 << 32, size=(1, dimension), dtype=np.uint32)
+        total = 0.0
         for b, offset in enumerate(offsets):
             points = first_block[:n_points - b * block_size] ^ offset
-            paths = summary_from_brownian(model, times, norm_ppf(_scramble(points, column_seeds, rng)) @ A_T)
-            sums[:, r] += (contract.payoff(model, paths.arithmetic).sum(),
-                           contract.payoff(model, paths.geometric).sum())
-    return sums / n_points
+            values = integrand(norm_ppf(_scramble(points, column_seeds, rng)))
+            total = total + np.array([v.sum() for v in values])
+        means.append(total / n_points)
+    # Contiguous rows: numpy rounds sums over strided ones differently in the last digit.
+    return np.ascontiguousarray(np.transpose(means))
+
+
+def randomisation_means(model, contract, n_points, n_randomisations, seed, construction, block_size=4096):
+    """Mean arithmetic and geometric discounted payoff of each randomisation: two arrays."""
+    times = contract.fixing_times
+    A_T = np.ascontiguousarray(brownian_matrix(times, construction).T)
+
+    def payoffs(z):
+        paths = summary_from_brownian(model, times, z @ A_T)
+        return contract.payoff(model, paths.arithmetic), contract.payoff(model, paths.geometric)
+
+    return randomised_means(payoffs, len(times), n_points, n_randomisations, seed, block_size)
 
 
 def fixed_control(model, contract, coefficient=1.0):
@@ -393,14 +419,8 @@ def price_asian_rqmc(model, contract, n_points, n_randomisations, seed, construc
         if not math.isfinite(control.coefficient):
             raise ValueError("Control coefficient must be finite.")
         coefficient = control.coefficient
-    critical = student_t_critical(n_randomisations - 1, confidence)
     values, geometric = randomisation_means(model, contract, n_points, n_randomisations, seed,
                                             construction, block_size)
     if control is not None:
         values = values - coefficient * (geometric - geometric_put(model, contract))
-    price = float(values.mean())
-    error = float(values.std(ddof=1) / math.sqrt(n_randomisations))
-    paths = int(n_points * n_randomisations)
-    return RQMCEstimate(price, error, (price - critical * error, price + critical * error),
-                        n_randomisations - 1, n_randomisations, paths,
-                        paths * len(contract.fixing_times), coefficient, tuple(values.tolist()))
+    return _estimate(values, n_points, len(contract.fixing_times), confidence, coefficient)

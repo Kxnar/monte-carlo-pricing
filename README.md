@@ -1,126 +1,102 @@
 # Monte Carlo option pricing
 
-The new [Asian portfolio workbench](docs/WORKBENCH.md) extends this project with streamed arithmetic Asian pricing, an exact geometric control, independent QuantLib checks, joint portfolio price/delta/vega, and measured proposal reuse. It saves pilot choices, a frozen evaluation configuration, raw trials, validation gates, source hashes, and a standalone report. The workflow keeps tuning, production, reference, and memory costs separate; results describe the recorded experiment and machine.
+How long does it take to price an Asian option to a given error, and when does the textbook way of reducing the noise stop being enough?
 
-```sh
-python -m pip install '.[reference]'
-python -m mcpricing asian-price --paths 2000
-python -m mcpricing portfolio-demo --paths 2000 --pilot-paths 1000
+An Asian option pays on the average price over a set of dates. That average has no simple distribution, so the option is usually priced by simulation. The textbook improvement is a control variate. The option on the *geometric* average has a known price, so you simulate both and correct one by the error of the other.
+
+## What I found
+
+**The textbook control fades as volatility and maturity grow.** Its gain falls like 1/(σ²T), because it cannot see the gap between the two averages. The same information can be used better. Split the payoff into a part whose mean is known exactly and a small remainder, and simulate only the remainder. That gains (σ²T)^(-3/2). Averaging the remainder over one direction by quadrature gains (σ²T)^(-2).
+
+![Gains of the three estimators against total variance under Black-Scholes and two Heston models](results/scaling-law-v1/law.svg)
+
+On the left the lines are predictions with nothing fitted, and the points are simulations. In the other two panels the variance is random (the Heston model), and the dashed lines only show the powers. [The derivation](docs/SPLIT_ESTIMATOR.md) is short, and [the results](results/scaling-law-v1/FINDINGS.md) include the case where the powers set in slowly.
+
+**The size of the gain.** This table counts how many times less variance each method has per path than plain Monte Carlo:
+
+| Contract | Textbook control | Split | Split, smoothed |
+|---|---:|---:|---:|
+| Black-Scholes, one year, at the money | 1,514 | 90,000 | 6,220,000 |
+| Heston B, one year, at the money | 459 | 104,000 | 4,800,000 |
+| Heston B, strike 80 | 67 | 620 | 10,600 |
+| Heston C (violent variance), strike 80 | 89 | 3,000 | 20,100 |
+| Heston D, ten years, at the money | 53 | 960 | 5,700 |
+
+[All 19 contracts with standard errors](results/split-v1/FINDINGS.md).
+
+**The gain in time.** A smoothed path takes longer than a plain one, and the known part has to be computed first. This table includes everything. It gives the seconds to an error of 0.0001, on one thread:
+
+| Contract | Price | Plain | Textbook control | Split, smoothed | Deterministic |
+|---|---:|---:|---:|---:|---:|
+| Black-Scholes, 12 dates, at the money | 4.04 | (782) | (0.47) | 0.0015 | 0.0016 |
+| Black-Scholes, 52 dates, high volatility | 16.31 | (over 1 h) | (263) | (4.3) | 0.014 |
+| Heston B, at the money | 3.37 | (over 1 h) | (15) | 0.0093 | 0.88 |
+| Heston B, strike 80 | 0.22 | (367) | (6) | 0.08 | 0.9 |
+| Heston C, at the money | 3.28 | (over 1 h) | (54) | 0.011 | 4.6 |
+| Heston C, strike 80 | 0.79 | (2,372) | (24) | (0.21) | 4.3 |
+
+Brackets are extrapolated from runs of up to 65,536 paths. So the textbook control is enough for an error of about 0.001, which it reaches within 0.6 seconds in five of these six contracts. For smaller errors the smoothed split is 60 to 5,000 times faster. [All errors and methods, with a figure](results/frontier-v1/FINDINGS.md).
+
+None of the building blocks is new. The split is due to Curran (1994), and Dingeç, Sak and Hörmann (2015) combine a control variate with this kind of smoothing for Heston and other models. What I did is derive the scaling and its constants, implement the method and the references it is judged by, and measure where each one wins.
+
+## How the split works
+
+The arithmetic average `A` is never below the geometric average `G`. A put with strike `K` therefore pays nothing when `G` is above `K`, and
+
+```
+max(K - A, 0)  =  (K - A) where G < K    +    max(A - K, 0) where G < K
+                  mean known exactly          simulated
 ```
 
-See [the workbench protocol and reproduction commands](docs/WORKBENCH.md). The European reconstruction and its recorded results below remain a separate experiment.
+The first mean is a few normal probabilities under Black-Scholes and one Fourier integral under Heston. The second term is nonzero only when `K` falls between the two averages, which are close together.
 
-I wanted to see how much better you can do than plain Monte Carlo when pricing a European put, and whether the improvement is still worth it once you count the time spent tuning the sampler.
+## How the prices were checked
 
-This compares five estimators in Python and NumPy. The main model uses a two-component generalised-normal mixture, which allows asymmetric returns and heavier tails than a Gaussian. There are also Gaussian and stress cases. Numerical integration gives a reference price to check the simulations against.
+- **Black-Scholes.** A backward recursion on a grid. It agrees with published tables to their last digit and with itself to 13 digits.
+- **Heston.** A recursion over the average and the variance, stable to between 3e-8 and 3e-12 when each numerical setting is refined. An independent simulation agrees in 42 comparisons.
+- **QuantLib.** European and geometric Asian prices agree. Two things did not match at first. One of QuantLib's integrals stops too early by default in a hard case, which is worth 0.016 on a price of 3.50. And three of the five ten-year prices quoted in its tests differ from mine by more than simulation noise allows. I have not seen the paper they come from, so I cannot say why.
 
-The main finding: tuned importance sampling reduced variance by about **9.5x** in the default at-the-money case. But the proposal search took enough time to outweigh the gain for a single calculation. Reusing the proposal makes a difference.
+[Derivations](docs/REFERENCE_PRICES.md) | [Recorded reference prices](results/heston-reference-v1/FINDINGS.md)
 
-[Walkthrough](docs/WALKTHROUGH.md) | [Full results](results/reconstruction-v3/REPORT.md) | [Experiment notes](docs/PROVENANCE.md)
+## Where it does not work
+
+- Under Black-Scholes, simulation is not needed at all. A deterministic recursion prices the 12-date contract in 1.6 ms with an error of 3e-10.
+- The Heston model has a deterministic price here too. It takes 0.9 to 4.6 seconds and has more settings to get wrong, but below an error of about 0.00001 it is the fastest method. Every simulation error here is measured against it.
+- Without the smoothing, the split's error bar cannot be trusted in small samples. In the worst contract only one path in 9,500 reaches the remainder, and a 95% interval from 256 paths holds 2% of the time. [Smoothing repairs most of this](results/split-v1/FINDINGS.md), but far out of the money with a violent variance a 256-path interval still holds only 73% of the time.
 
 ## Try it
 
-You'll need Python 3.10+ and NumPy. From the repository folder:
+You need Python 3.10 or later and NumPy. SciPy computes the deterministic Heston price, and QuantLib is used for some checks.
 
 ```sh
-python -m pip install .
-python -m mcpricing price --scenario mixture --strike 100 --samples 20000
+python -m pip install '.[reference]'
+python examples/asian_under_heston.py
 ```
 
-This prints the prices, standard errors, runtimes and tuning costs, alongside the integration reference. It also estimates delta: how the price changes with the starting stock price.
+This prices one option four ways and prints each price, its standard error and its time.
 
-For a smaller example with comments:
+## The other studies
 
-```sh
-python examples/first_experiment.py
-```
-
-## What's being compared?
-
-| Method | What it does |
+| Question | Short answer |
 |---|---|
-| Direct Monte Carlo (IID) | Draws independent returns and averages the discounted payoffs. |
-| Importance sampling (IS) | Samples losses more often, then reweights the payoffs to keep the same pricing target. |
-| Antithetic variates (AV) | Pairs opposite shocks around each mixture component's centre. Both payoffs count towards the budget. |
-| Control variates (CV) | Uses the discounted stock price, whose expectation is known, to reduce noise in the put estimate. |
-| Metropolis-Hastings (MH) | Samples returns with a random walk. Consecutive draws are correlated. |
+| [What do Sobol' points add?](results/rqmc-v1/FINDINGS.md) | With the right path construction, 10.5 to 151 times less error than plain Monte Carlo at 1,024 points. Once both use the textbook control, 2.8 to 7.4 times. |
+| [Why is the simple delta of a barrier option wrong?](results/barrier-greeks-v1/FINDINGS.md) | Differentiating the payoff ignores the jump at the barrier. For one monthly-monitored put it converges to −0.145 where the delta is +0.060, however many paths are used. Simulating only the paths that survive fixes this. Against the standard unbiased method it gains a median factor of 1.5 per CPU second for delta and 6.2 for vega. |
+| [When does importance sampling pay for its tuning?](docs/EUROPEAN.md) | It cut the variance of a European put about 9.5 times, but a single price does not repay the search. |
 
-The IS proposal, CV coefficient and MH step size are tuned on separate pilot samples, then held fixed during evaluation. A drift correction keeps the stock's discounted expectation equal to its starting price.
+Each results folder holds the raw records, seeds, command and machine. The grids were fixed before the runs, and failures are kept.
 
-## Results
+The [Asian portfolio workbench](docs/WORKBENCH.md) is a separate command-line tool. It prices a small book of Asian options with delta and vega, checks it against QuantLib and writes a report.
 
-The full run contains **13,500 price estimates**: three return distributions, three strikes, three sample budgets, five independently tuned pilot groups, 20 repeats per group and five methods. Raw trials, seeds, pilot choices and environment details are saved in [`results/reconstruction-v3`](results/reconstruction-v3).
-
-Here's the default mixture with spot and strike both 100, using 20,000 payoff evaluations per estimate. The reference price is **4.28997599**.
-
-| Method | RMSE | Variance reduction vs IID, from integration | Mean time per estimate |
-|---|---:|---:|---:|
-| IID | 0.05346 | 1.00x | 2.59 ms |
-| IS | 0.01754 | 9.40x | 6.44 ms |
-| AV | 0.05334 | 1.38x | 1.53 ms |
-| CV | 0.04017 | 2.41x | 2.70 ms |
-| MH | 0.14755 | Not computed | 37.59 ms |
-
-Times exclude tuning. The variance column comes from integrating payoff moments for each fixed pilot, averaged across the five groups. MH needs an autocorrelation calculation as well, so it has no entry there. RMSE comes from repeated simulations; the two columns won't line up exactly.
-
-![Convergence under the default mixture](results/reconstruction-v3/mixture-convergence.svg)
-
-IS gave **9.46x lower empirical variance**, close to the **9.40x** integration result. That corresponds to roughly **3.07x lower standard error** at the same sample count. The bootstrap 95% interval for the empirical ratio was wide, **5.16-19.47x**; with only five pilot groups, it's an exploratory check.
-
-Runtime changes the picture. Measured by variance times runtime, IS was **3.81x as efficient** as IID before tuning costs. Charging the full **28.36 ms** proposal search to one estimate brought that ratio down to **0.70x**. These numbers depend on the model, strike and machine.
-
-One useful failure came from the first MH implementation. Choosing a step size by low pilot payoff variance could favour a chain that barely visited the loss region. It looked stable because it missed the events that mattered. Tuning by expected squared jump distance improved exploration: at strike 80 in the default mixture, with 20,000 samples, RMSE fell from **0.1165 to 0.0506** and 95% interval coverage rose from **89% to 96%**. Both rounds are kept in the repo; the [experiment notes](docs/PROVENANCE.md) explain the change.
-
-## Run it yourself
-
-For a quick benchmark:
-
-```sh
-python -m mcpricing benchmark --scenarios mixture --strikes 100 --sizes 1000 5000 --groups 2 --repeats 5 --pilot-samples 1000 --bootstrap 200 --output local-results
-```
-
-For the full experiment:
-
-```sh
-python -m mcpricing benchmark --output my-full-run
-```
-
-Each run saves trial data, summary tables, pilot settings, plots and a standalone `report.html`. Use a fresh output folder each time. To rebuild a report from saved data:
-
-```sh
-python -m mcpricing report my-full-run
-```
-
-The recorded runs used Python 3.12.14 and NumPy 2.3.5. To use the pinned NumPy version:
-
-```sh
-python -m pip install -r requirements-reproduce.txt
-python -m pip install --no-deps .
-```
-
-## Checks and limits
+## Tests
 
 ```sh
 python -m unittest discover -s tests -v
 ```
 
-All 16 tests passed locally on Windows with Python 3.12.14. They cover the Black-Scholes limit, distribution moments, discounted-stock expectation, put-call parity, estimator calculations, numerical refinement, delta and benchmark reproducibility. The package was also built and installed separately from the source folder. GitHub Actions is configured for Linux, Windows and macOS; see the workflow runs for hosted results.
+The tests compare the code with closed forms, published tables, SciPy, QuantLib and brute-force integration. Those that need SciPy or QuantLib are skipped without them. GitHub Actions runs them on Linux, Windows and macOS.
 
-These are synthetic, single-maturity models. They aren't fitted to market data, and changing maturity doesn't rescale the return distribution. For this one-dimensional put, numerical integration is cheaper than simulation; the point is to study the estimators. Path-dependent options would need a model for the whole price path.
+## Limits
 
-MH's batch-means intervals sometimes under-cover. Its Python loop also makes runtime comparisons with the vectorised methods partly a comparison of implementations.
+The models are synthetic, with constant parameters, and nothing is fitted to market data. Timings come from one desktop computer and one thread while other programs were running.
 
-There's an optional Docker setup, which hasn't been tested locally:
-
-```sh
-docker build -t mcpricing .
-docker run --rm mcpricing price --samples 20000
-```
-
-## Finding your way around
-
-Start with [`examples/first_experiment.py`](examples/first_experiment.py). The distribution and payoff are in `mcpricing/model.py`, the five methods in `mcpricing/estimators.py`, and the reference variance calculations in `mcpricing/theory.py`. `benchmark.py` runs the experiments; `report.py` makes the tables and plots.
-
-The [walkthrough](docs/WALKTHROUGH.md) covers the derivations and includes exercises. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to add an experiment.
-
-This rebuilds a student project whose original code was lost, with AI assistance on the implementation. The parameters and results come from the rebuilt version; the [experiment notes](docs/PROVENANCE.md) record what changed.
+This began as a rebuild of a student project whose original code was lost, and it was written with AI assistance. The [experiment notes](docs/PROVENANCE.md) record what changed, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to add an experiment.

@@ -34,7 +34,7 @@ import math
 import numpy as np
 
 from .asian import _Moments, _validate_count
-from .heston import _riccati
+from .heston import _riccati, half_line
 from .heston_paths import return_moments
 
 NODES, WEIGHTS = np.polynomial.legendre.leggauss(6)
@@ -119,7 +119,7 @@ def _check_moments(model, times, c):
         D = _riccati(model, a.astype(complex), D.astype(complex), gaps[k])[1].real
 
 
-def heston_known_part(model, contract, *, h=0.1, tail=1e-12, block=256):
+def heston_known_part(model, contract, *, tolerance=1e-9):
     """Discounted E[(K - A) 1{G < K}] under the exact Heston dynamics.
 
     With Y = log(G / S_0), k = log(K / S_0) and a vertical line Re z = c,
@@ -128,35 +128,23 @@ def heston_known_part(model, contract, *, h=0.1, tail=1e-12, block=256):
                                                        = -1{Y < k}       if c < 0.
 
     Taking expectations against K - A turns the left side into the transforms
-    above. The trapezoidal rule with step h errs by about exp(-2 pi |c| / h), from
-    the pole at zero. The line is placed at c = 1/2, or at -1/2 for positive
-    correlation: the moments needed there have orders in [0, 3/2] and [-1/2, 1],
-    and for that sign of the correlation the ones outside [0, 1] are the less
-    likely to be infinite. Infinite ones are detected and refused.
+    above. The line is placed at c = 1/2, or at -1/2 for positive correlation:
+    the moments needed there have orders in [0, 3/2] and [-1/2, 1], and for that
+    sign of the correlation the ones outside [0, 1] are the less likely to be
+    infinite. Infinite ones are detected and refused. ``tolerance`` is relative
+    to the spot; see heston.half_line.
     """
     c = 0.5 if model.rho <= 0 else -0.5
     k = math.log(contract.strike/model.spot)
     times = np.asarray(contract.fixing_times)
     _check_moments(model, times, c)
-    total, start, peak = 0.0, 0, 0.0
-    while True:
-        u = h*np.arange(start, start+block)
+
+    def integrand(u):
         z = c+1j*u
         plain, stocks = _joint_transforms(model, times, z)
+        return (np.exp(-z*k)/z*(contract.strike*plain-model.spot*stocks))[None]/math.pi
 
-        values = np.exp(-z*k)/z*(contract.strike*plain-model.spot*stocks)
-        weights = np.full(block, h)
-        if start == 0:
-            weights[0] = 0.5*h
-        total += float(weights @ values.real)
-        size = np.abs(values)*np.maximum(1, u)
-        peak = max(peak, float(size.max()))
-        start += block
-        if size[-32:].max() < tail*peak:
-            break
-        if start > 2**18:
-            raise ArithmeticError("The Fourier integral did not decay; the maturity may be too short.")
-    integral = total/math.pi
+    integral = float(half_line(integrand, tolerance*model.spot)[0][0])
     if c > 0:                                               # E[(K - A) 1{G > K}]: take it from E[K - A]
         forward = model.spot*float(np.mean(np.exp((model.rate-model.dividend)*times)))
         integral = contract.strike-forward-integral
@@ -165,7 +153,7 @@ def heston_known_part(model, contract, *, h=0.1, tail=1e-12, block=256):
     return math.exp(-model.rate*contract.maturity)*integral
 
 
-def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-12):
+def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7):
     """E[(A - K)^+ 1{G < K}] given everything but the direction of log G, undiscounted.
 
     ``means`` and ``sds`` (fixings, paths) are the conditional moments of the
@@ -177,7 +165,8 @@ def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-12):
 
     where alpha holds the normals with their component along u removed. A >= G, so
     A reaches K at some x_A <= x_G, where G does. Newton's method on the convex
-    function log A(x) starts at x_G and falls towards x_A without passing it. The
+    function log A(x) starts at x_G and falls towards x_A without passing it. It takes
+    one more step once A / K - 1 < ``tolerance``, which leaves about its square. The
     integral over [x_A, x_G] uses six Gauss-Legendre nodes: the interval is short
     and the integrand analytic.
     """

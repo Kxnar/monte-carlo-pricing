@@ -75,11 +75,13 @@ class KnownPartTests(unittest.TestCase):
             forward = np.mean(np.exp((model.rate-model.dividend)*np.array(MONTHLY)))
             self.assertAlmostEqual(stocks[0].real, forward, delta=1e-13)
 
-    def test_step_is_fine_enough(self):
+    def test_default_tolerance_is_tight_enough(self):
         for model in MODELS:
-            contract = AsianPut(95., MONTHLY, 1.)
-            self.assertAlmostEqual(heston_known_part(model, contract),
-                                   heston_known_part(model, contract, h=.05, tail=1e-17), delta=1e-11)
+            for strike in (60., 95., 150.):
+                contract = AsianPut(strike, MONTHLY, 1.)
+                with self.subTest(model=model, strike=strike):
+                    self.assertAlmostEqual(heston_known_part(model, contract),
+                                           heston_known_part(model, contract, tolerance=1e-14), delta=1e-11)
 
     def test_infinite_moments_are_refused(self):
         # One interval, a = c + 1: integrate D' = xi^2 D^2/2 - beta D + (a^2-a)/2 up to its explosion.
