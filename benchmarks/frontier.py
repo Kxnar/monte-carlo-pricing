@@ -146,44 +146,26 @@ def summarise(record):
 
 
 def time_to(summary, target):
-    """Method -> (seconds to a root-mean-square error of target, whether that is inside the measured range).
+    """Median seconds at the first tested budget meeting the target, or None.
 
-    Simulations: the error is c/sqrt(paths) with c from all runs of the method, at least the smallest
-    budget; beyond the largest budget the time after set-up grows in proportion to the paths. Sobol' points:
-    interpolated between budgets, None when no budget is accurate enough. Recursion: the first
-    setting that is accurate enough. A time-stepping bias near the target is not modelled.
+    A fixed Heston step can leave bias even with infinitely many paths. Scaling
+    the entire observed RMSE as 1/sqrt(paths) would hide that error floor.
     """
-    out = {}
-    for method in (*METHODS, "recursion"):
-        part = [r for r in summary if r["method"] == method]
-        budgets, seconds, errors = (np.array([r[k] for r in part]) for k in ("budget", "seconds", "rmse"))
-        if method == "recursion":
-            good = [(t, True) for t, e in zip(seconds, errors) if e <= target]
-            out[method] = good[0] if good else None
-        elif method == "rqmc":
-            errors = np.minimum.accumulate(errors)
-            out[method] = None if errors[-1] > target else (
-                float(np.exp(np.interp(-math.log(target), -np.log(errors), np.log(seconds)))), True)
-        else:
-            paths = max(np.mean(budgets*errors**2)/target**2, budgets[0])
-            if paths <= budgets[-1]:
-                out[method] = float(np.exp(np.interp(math.log(paths), np.log(budgets), np.log(seconds)))), True
-            else:
-                setup = part[-1]["setup_seconds"]
-                out[method] = setup+(seconds[-1]-setup)*paths/budgets[-1], False
-    return out
+    by_budget = sorted(summary, key=lambda row: row["budget"])
+    return {
+        method: next((row["seconds"] for row in by_budget
+                      if row["method"] == method and row["rmse"] <= target), None)
+        for method in (*METHODS, "recursion")
+    }
 
 
 def targets_table(records, targets=(1e-2, 1e-3, 1e-4, 1e-5)):
-    """Markdown: seconds to each error; a value in brackets needs more paths than were run."""
-    def cell(entry):
-        if entry is None:
-            return "not reached"
-        text = f"{entry[0]:,.0f}" if entry[0] >= 99.5 else f"{entry[0]:.2g}"
-        if entry[0] > 3600:
-            text = "over 1 h"
-        return text if entry[1] else f"({text})"
-    print("| contract | error | " + " | ".join((*METHODS, "recursion")) + " |\n|" + "---|"*(len(METHODS)+3))
+    """Markdown table of measured times, with no interpolation or extrapolation."""
+    def cell(seconds):
+        return "—" if seconds is None else f"{seconds:.3g}"
+
+    print("| Contract | RMSE target | Plain | Textbook control | Three controls | Split | Smoothed split | Sobol' split | Recursion |")
+    print("|---|" + "---:|" * (len(METHODS)+2))
     for record in records:
         summary = summarise(record)
         for target in targets:
