@@ -33,7 +33,7 @@ from split_study import BLOCK, METHODS as SIMULATIONS, Problem
 from mcpricing.convolution import asian_put_reference
 from mcpricing.heston_asian_reference import heston_asian_put_references
 from mcpricing.smooth_qmc import price_asian_smooth_rqmc
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 ROOT_SEED = 20261229
 PROBLEMS = {"monthly-K100": ("monthly-K100", 100.), "stress-52": ("stress-52", 100.), "B-100": ("B", 100.),
@@ -120,7 +120,7 @@ def run(name, folder):
                           columns=("method", "budget", "run", "price", "standard_error", "setup_seconds", "seconds",
                                    "cpu_seconds"),
                           rows=rows, wall_seconds=perf_counter()-start, root_seed=ROOT_SEED,
-                          command=" ".join(sys.argv), environment=environment_metadata()))
+                          command=recorded_command(), environment=environment_metadata()))
     print(f"{name} {perf_counter()-start:.0f}s", flush=True)
 
 

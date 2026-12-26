@@ -50,7 +50,7 @@ Times less variance per path than plain Monte Carlo, with jackknife standard err
 | D | 120 | 92 (1) | 194 (2.8) | 2,600 (130) | 36,000 (1,800) | 600 |
 | D | 140 | 121 (1.2) | 303 (4.4) | 2,610 (72) | 74,000 (1,700) | 109 |
 
-The column "three" uses the geometric put, `G` and `A` as controls. Cost per path is not included here; [frontier-v1](../frontier-v1/FINDINGS.md) measures time.
+The column "three" uses the geometric put, `G` and `A` as controls. Cost per path is not included; `benchmarks/frontier.py` measures time.
 
 The gains are smallest in case D, which runs for ten years, and at low strikes.
 
@@ -113,7 +113,7 @@ The exact scheme samples the variance at the dates exactly but still replaces it
 
 ## Limits
 
-- Nothing here is a timing. See [frontier-v1](../frontier-v1/FINDINGS.md).
+- Nothing here is a timing.
 - Coverage used 1,000 repeats, so each entry has a standard error of about 0.7 points near 95%, and more lower down.
 - Case D has fewer paths, and with a standard error of up to 6e-4 it would hide a bias of that size.
 

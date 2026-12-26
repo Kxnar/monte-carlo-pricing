@@ -22,6 +22,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -193,7 +194,7 @@ def interval_counts(errors, size):
 @contextmanager
 def bench_lock():
     """Machine-wide timing lock: an atomically created directory, always removed."""
-    path = Path.home() / ".cache" / "mcpricing" / "bench.lock"
+    path = Path(tempfile.gettempdir()) / "mcpricing-bench.lock"
     while True:
         try:
             path.mkdir()

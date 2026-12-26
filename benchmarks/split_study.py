@@ -46,7 +46,7 @@ from mcpricing.gbm import GBM, AsianPut
 from mcpricing.heston import heston_geometric_put, log_geometric_transform
 from mcpricing.heston_paths import SCHEMES, return_moments
 from mcpricing.workbench import _decode_asian, asian_cases
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 ROOT_SEED = 20261228
 REFERENCES = Path(__file__).resolve().parents[1]/"results"/"heston-reference-v1"
@@ -377,7 +377,7 @@ def main():
         start = perf_counter()
         result = stages[args.stage](case)
         write_json(path, dict(stage=args.stage, case=case, **result, root_seed=ROOT_SEED,
-                              command=" ".join(sys.argv), environment=environment_metadata()))
+                              command=recorded_command(), environment=environment_metadata()))
         print(f"{args.stage} {case} {perf_counter()-start:.0f}s", flush=True)
     print(args.stage, "complete", flush=True)
 

@@ -30,7 +30,7 @@ from mcpricing.asian import _Moments
 from mcpricing.gbm import AsianPut
 from mcpricing.heston import heston_geometric_put, log_geometric_transform
 from mcpricing.heston_paths import SCHEMES, simulate_averages
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 ROOT_SEED = 20261226
 STEPS = (32, 16, 8, 4, 2, 1)
@@ -101,7 +101,7 @@ def advance(case, scheme, target, folder):
                       steps=STEPS, columns="per step size: A, G, arithmetic puts, geometric puts",
                       exact_means=exact_means(case), pilot=pack(pilot), chunks=0, chunk_paths=CHUNK,
                       planned_chunks=CHUNKS[case], root_seed=ROOT_SEED, sources=source_hash(),
-                      command=" ".join(sys.argv), environment=environment_metadata())
+                      command=recorded_command(), environment=environment_metadata())
     while record["chunks"] < target:
         start = perf_counter()
         add_chunk(evaluation, case, scheme, "evaluation", record["chunks"])

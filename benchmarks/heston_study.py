@@ -29,7 +29,7 @@ from heston_bias import exact_means
 from heston_reference import CASES
 from mcpricing.heston_paths import SCHEMES, simulate_averages, steps_per_path
 from mcpricing.mlmc import LevelStatistics, consistency, level_rates, level_statistics, make_plan, run_plan
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 ROOT_SEED = 20261227
 LEVELS = 6                                    # 1, 2, 4, 8, 16, 32 steps per fixing interval
@@ -115,7 +115,7 @@ def pilot(case, scheme, folder):
                            error=None if math.isnan(r.error) else r.error, levels=r.levels)
                 for name, r in zip(("alpha", "beta"), pair)} for pair in rates],
         pilot_steps=n*sum(costs)+COEFFICIENT_PATHS*len(problem.times), root_seed=ROOT_SEED,
-        command=" ".join(sys.argv), environment=environment_metadata()))
+        command=recorded_command(), environment=environment_metadata()))
     print(f"pilot {case} {scheme} {perf_counter()-start:.0f}s", flush=True)
 
 
@@ -145,7 +145,7 @@ def evaluate(case, folder):
     path = folder/f"runs-{case}.json"
     record = json.loads(path.read_text(encoding="utf-8")) if path.exists() else dict(
         case=case, root_seed=ROOT_SEED, step_limit=STEP_LIMIT, configurations=[],
-        command=" ".join(sys.argv), environment=environment_metadata())
+        command=recorded_command(), environment=environment_metadata())
     done = {(r["method"], r["strike"], r["target"]) for r in record["configurations"]}
     problem, rows = configurations(case, folder)
     for row in rows:

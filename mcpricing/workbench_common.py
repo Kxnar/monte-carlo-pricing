@@ -11,6 +11,7 @@ import math
 import os
 import platform
 import subprocess
+import sys
 import warnings
 import numpy as np
 
@@ -74,6 +75,11 @@ def stable_seed(root, *semantic_keys):
     payload = json.dumps([root, *semantic_keys], sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                          allow_nan=False, default=_json_default).encode("utf-8")
     return int.from_bytes(hashlib.sha256(payload).digest()[:16], "big")
+
+
+def recorded_command(argv=None):
+    """The command line for a result file, each absolute path cut to its last part (no private folders)."""
+    return " ".join(Path(a).name if Path(a).is_absolute() else a for a in (sys.argv if argv is None else argv))
 
 
 def environment_metadata():
