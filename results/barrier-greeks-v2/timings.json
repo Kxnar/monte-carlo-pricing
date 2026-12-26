@@ -1,0 +1,29 @@
+{
+  "created_utc": "2026-12-25T21:05:19.128409+00:00",
+  "command": [
+    "benchmarks/barrier_followup.py",
+    "timings",
+    "--output",
+    "runs\\barrier-timings-v2"
+  ],
+  "commit": "d4fbdb5e731503b1687f7ad050ce521d97e770c5",
+  "modified_sources": [],
+  "source_sha256": {
+    "mcpricing/barrier.py": "f3f303e6d0183e7f1dea3ef2ccd539d2f5e826147c89859925a56dc02cbc0d20",
+    "mcpricing/qmc.py": "1d7483069e4d8740244103d93347db783ffeafe5a64bf694c3a1753c304b4771",
+    "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
+    "benchmarks/barrier_followup.py": "6c2e257a09e0b80a599df68f4041ab36c20af27528edfd18763e99b71c9cbfbb"
+  },
+  "python": "3.14.6",
+  "numpy": "2.5.4",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "processor": "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
+  "threads": "1",
+  "paths": 4096,
+  "rounds": 7,
+  "seed": 20260601,
+  "acklam_commit": "ce06683",
+  "seconds_per_measurement": 0.08,
+  "logical_processors": 20,
+  "machine_load_percent_during_run_including_this_process": 59.1
+}
