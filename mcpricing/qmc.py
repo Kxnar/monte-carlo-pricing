@@ -103,8 +103,7 @@ def _scramble(reversed_points, column_seeds, rng):
 
     This is not Owen scrambling in distribution. Owen draws an independent random flip for every
     digit prefix; here all flips of a dimension come from one 32-bit seed. Unbiasedness and
-    stratification carry over, Owen's variance theorems do not: benchmarks/rqmc_scramble_check.py
-    measures a different variance already for f(u) = u.
+    stratification carry over. Owen's variance theorems need the stronger independence condition.
     """
     x = reversed_points + column_seeds
     for c in (0x6C50B47C, 0xB82F1E52, 0xC7AFE638, 0x8D22F6E6):

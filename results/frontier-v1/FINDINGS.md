@@ -4,7 +4,7 @@
 
 Each run priced an arithmetic Asian put on a spot of 100. The times include the known means, any pilot and the simulation. Errors are measured against [deterministic reference prices](../../docs/REFERENCE_PRICES.md).
 
-![Error against time for six contracts](frontier.svg)
+![Error against time for six contracts](frontier.png)
 
 ## Times where both methods reached the target
 
@@ -27,11 +27,7 @@ The simulations used 1,024, 4,096, 16,384 and 65,536 evaluation paths. The recur
 
 For the 12-fixing Black-Scholes put, [32 held-out pairs](held-out-prices.csv) gave price RMSEs of **0.0000778 for the control** at 4,000,000 evaluation paths and **0.0000858 for the smoothed split** at 1,024 paths. These are observed errors against 4.036811337992892, including any bias. The control budget was deliberately conservative. These results establish feasibility at both budgets, not minimum path counts.
 
-The price-only record uses runs 23,000–23,031 of `frontier.estimate` at commit `d73e5e5`, root seed 20261229, Python 3.13 and NumPy 2.5.5. It contains no timings. For a fresh timing comparison on a quiet machine, run
-
-```sh
-OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 python benchmarks/matched_accuracy.py --output local-results/matched.json
-```
+The price-only record uses runs 23,000–23,031 of `frontier.estimate` at commit `d73e5e5`, root seed 20261229, Python 3.13 and NumPy 2.5.5. It contains no timings. The [paired benchmark](../../benchmarks/matched_accuracy.py) is ready for a quiet machine. See [reproduction instructions](../REPRODUCE.md).
 
 The script discards a warm-up, alternates the order over 32 pairs with new seeds and includes setup and the control pilot. It saves every price, sampling standard error and time. It reports median times and the median paired ratio only if both observed RMSEs meet the target. Final timing is pending.
 
@@ -47,11 +43,7 @@ For a fixed pilot slope β, the residual bias equals the monthly arithmetic put 
 
 The [independent diagnostic](../../benchmarks/heston_diagnostics.py) replays the pilot slopes and subtracts the split bias from the control bias. The unknown arithmetic mean cancels, leaving the change in the known part minus β times the change in the geometric put. Its RMS is 0.000759. The split bias in this case was below 0.000001 on two refined grids. Run `python benchmarks/heston_diagnostics.py` to verify the difference and the coverage counts.
 
-To repeat the single large-budget check with the recorded seed scheme, run from the repository root. It is separate from the timing grid.
-
-```sh
-python -c "import sys; sys.path.insert(0, 'benchmarks'); from frontier import estimate; print(estimate('C-100', 'geometric', 40632049, 734)[:2])"
-```
+The [reproduction instructions](../REPRODUCE.md) include the single large-budget check, which was separate from the timing grid.
 
 ## Reading the comparison
 
@@ -64,15 +56,8 @@ python -c "import sys; sys.path.insert(0, 'benchmarks'); from frontier import es
 - Desktop PC with an Intel Core i9-10900K, Windows, one BLAS thread, on 25 December 2026. Before each contract the load from other programs was 8 to 28%. CPU and wall-clock seconds agree to within 1% over each contract, so the runs rarely waited for a core.
 - Pilot and evaluation use separate random streams. Refining one Heston reference setting at a time changed prices by at most 3.2e-8 ([how they were checked](../../docs/REFERENCE_PRICES.md)).
 
-Rebuild the table from the checked-in JSON without rerunning the simulations.
+Rebuild the table from the compressed JSON records without rerunning the simulations.
 
 ```sh
 python benchmarks/frontier.py targets --output results/frontier-v1
-```
-
-For a fresh run use a new output folder and one BLAS thread. The script selects NumPy explicitly and records coarse recursion settings refused by the current reference checks in `refusals`. The figure also needs Matplotlib.
-
-```sh
-python benchmarks/frontier.py run --output local-results/frontier
-python benchmarks/split_figures.py --frontier local-results/frontier
 ```

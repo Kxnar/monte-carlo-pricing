@@ -2,13 +2,11 @@
 
 Three estimators of an Asian put use the geometric average in different ways: the textbook control variate, the split into a known part and a remainder, and the split with the remainder smoothed. [The derivation](../../docs/SPLIT_ESTIMATOR.md) says that their gains over plain Monte Carlo scale in the small-noise limit as the powers -1, -3/2 and -2 of the total variance `σ²T`, and gives the constants under Black-Scholes. This is the test.
 
-    python benchmarks/split_study.py law --output results/scaling-law-v1
-    python benchmarks/split_study.py table --output results/scaling-law-v1
-    python benchmarks/split_figures.py --law results/scaling-law-v1
+Print the tables with `python benchmarks/split_study.py table --output results/scaling-law-v1`. The [reproduction notes](../REPRODUCE.md) describe fresh simulations.
 
 The contract is at the money with twelve monthly fixings, one year and no interest. Every row uses 2^20 paths. A gain is the variance of one plain path divided by the variance of one path of the method, and cost is not included. Standard errors are jackknife errors over 64 groups.
 
-![Gains against total variance for three model families](law.svg)
+![Gains against total variance for three model families](law.png)
 
 ## Black-Scholes
 

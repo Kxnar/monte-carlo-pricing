@@ -1,8 +1,6 @@
 # Heston reference prices: what was run and what it shows
 
-These are the prices of arithmetic Asian puts under Heston that later error measurements use. They come from the deterministic recursion derived in `docs/REFERENCE_PRICES.md`, section 3, and carry no sampling error. Each case is one JSON file holding every run, its settings and the source hashes.
-
-    python benchmarks/heston_reference.py --case A --output results/heston-reference-v1
+These are the prices of arithmetic Asian puts under Heston that later error measurements use. They come from the deterministic recursion derived in `docs/REFERENCE_PRICES.md`, section 3, and carry no sampling error. Each case file gives the model, strikes, prices and largest change under refinement. [Reproduction commands and checksums](../REPRODUCE.md) cover the full runs.
 
 ## Cases
 
@@ -35,7 +33,7 @@ Spot is 100.
 
 As a separate check, varying several settings together moved the prices by up to 2.4e−10 for B and 3.4e−8 for C. Both exceed the corresponding changes above. The joint check used `h=0.075`, `chunk=32` and (frequency, variance nodes, half-range) of (1050, 60, 3.8) for B and (1550, 68, 4) for C, with `variance_max=20` for C. These differences are small relative to the simulation targets of 1e−5 and above.
 
-The step `h` of the final integral was checked afterwards, with `--grid-step`, because the ladder had left it out. Going from the 0.1 used here to 0.07 changes no price by more than 5.1e-12 in any case. Coarser steps of 0.14 and 0.2 give errors of about 4e-8 and 3e-5, the exponential fall expected of the trapezoidal rule. These runs are in `step-A.json` to `step-D.json`.
+The step `h` of the final integral was checked afterwards, with `--grid-step`, because the ladder had left it out. Going from the 0.1 used here to 0.07 changes no price by more than 5.1e-12 in any case. Coarser steps of 0.14 and 0.2 give errors of about 4e-8 and 3e-5, the exponential fall expected of the trapezoidal rule.
 
 ## Independent simulation
 
@@ -50,22 +48,7 @@ A simulation that shares only the model parameters and the known means of its co
 
 One of the 42 comparisons lies beyond 1.96, where about two would be expected by chance. Comparisons within a case share paths across strikes, so they are not independent. The simulation confirms the prices to about three or four decimals. The further digits rest on the refinement runs alone. With 16 blocks, each standard error is itself uncertain by about 18%.
 
-## A published table that does not match
-
-Case D has the parameters of a table by Zeng and Kwok (2013), which QuantLib's test suite quotes to four decimals. The table lists calls, obtained here from the puts by parity. "Simulation" pools the three step sizes and is converted in the same way.
-
-| Strike | Quoted | This work | Difference | Simulation minus quoted, in standard errors |
-|---:|---:|---:|---:|---:|
-| 60 | 42.5990 | 42.5866 | -0.0124 | -17.5 |
-| 80 | 29.3698 | 29.3550 | -0.0148 | -15.1 |
-| 100 | 18.2360 | 18.2366 | +0.0006 | 1.1 |
-| 120 | 10.0565 | 10.0589 | +0.0024 | 3.2 |
-| 140 | 4.9609 | 4.9492 | -0.0117 | -10.6 |
-
-The simulation supports the prices here. The reason for the difference is not known. The values were taken from QuantLib's test file and not from the paper, whose method may differ. Different fixing dates do not explain it: five other conventions, tried later, widen the largest gap from 0.015 to between 0.11 and 0.28 ([check](../verify-references-v1/FINDINGS.md)). QuantLib accepts differences of up to 0.03 in that test, so it does not contradict either set.
-
 ## Limits
 
-- The timings in the files were taken while other jobs were running. They are not benchmarks.
 - The method covers fixings starting after time zero and constant parameters. These records hold prices only; the code has since gained exact deltas and gammas.
 - Machine: Intel family 6 model 165, Windows 11, Python 3.14.6, NumPy 2.5.4, SciPy 1.18.1, one BLAS thread.

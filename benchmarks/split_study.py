@@ -37,6 +37,7 @@ from time import perf_counter
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from study_records import load_record
 from heston_reference import CASES as HESTON
 from mcpricing.asian import geometric_put
 from mcpricing.conditioning import gbm_known_part, heston_known_part, remainder, smoothed_remainder
@@ -317,7 +318,7 @@ def law_tables(gbm, *heston, head, number, digits):
 
 
 def table(folder):
-    load = lambda stage, case: json.loads((folder/f"{stage}-{case}.json").read_text(encoding="utf-8"))
+    load = lambda stage, case: load_record(folder/f"{stage}-{case}.json")
     def head(*names):
         print("\n| "+" | ".join(names)+" |\n|"+"---|"*2+"---:|"*(len(names)-2))
     def digits(x, n):

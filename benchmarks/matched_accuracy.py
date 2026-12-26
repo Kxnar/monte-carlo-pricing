@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import statistics
 
+from study_records import load_record
 from frontier import estimate, PILOT_BLOCKS, BLOCK, ROOT_SEED
 from mcpricing.workbench_common import environment_metadata, recorded_command
 
@@ -37,7 +38,7 @@ def compare(pairs, reference, target):
 
 
 def run():
-    reference = json.loads(REFERENCE.read_text(encoding="utf-8"))["reference"]
+    reference = load_record(REFERENCE)["reference"]
     pairs = []
     for i in range(-1, PAIRS):  # discard one warm-up per method
         pair = {"run": FIRST_RUN + i}

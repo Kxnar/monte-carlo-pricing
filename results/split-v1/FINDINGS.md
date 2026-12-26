@@ -2,9 +2,7 @@
 
 An Asian put is split into a part whose mean is known exactly and a small remainder that is simulated ([derivation](../../docs/SPLIT_ESTIMATOR.md)). This study asks four questions. How much noise does each step remove? Can that be predicted? Is the result biased? Can its error bar be trusted?
 
-    python benchmarks/split_study.py variance --output results/split-v1   (then band, bias, coverage)
-    python benchmarks/split_study.py table --output results/split-v1      (prints every table)
-    python benchmarks/split_figures.py --split results/split-v1
+Print the tables from the checked-in summaries with `python benchmarks/split_study.py table --output results/split-v1`.
 
 The 19 contracts are the five Black-Scholes cases of the workbench with more than one fixing and the four Heston cases of [heston-reference-v1](../heston-reference-v1/FINDINGS.md) at every strike. All were fixed before the first run. Errors are measured against the deterministic prices of this repository.
 
@@ -24,7 +22,7 @@ The predictions are within 17% for the control, 7% for the split and 11% for the
 
 ## 2. Variance per path
 
-![Variance reduction for every contract](variance.svg)
+![Variance reduction for every contract](variance.png)
 
 Times less variance per path than plain Monte Carlo, with jackknife standard errors, from 2^20 paths (2^18 in case D):
 
@@ -60,7 +58,7 @@ As a check on the estimators and the references together, each of the 95 means w
 
 The remainder is zero unless `G < K < A`. If no simulated path lands in that band, the sample variance is zero and so is the error bar.
 
-![Coverage against the number of paths in the band](coverage.svg)
+![Coverage against the number of paths in the band](coverage.png)
 
 What counts is the expected number of paths in the band, not the number of paths. Below ten, a nominal 95% interval never held more than 85.2% of the time. In case C at strike 120 only one path in 9,500 reaches the band, and the interval holds 2% of the time with 256 paths and 61% with 16,384. With 54 or more it held 92.7% to 95.4% of the time. With 49, one contract still reached only 88.7%.
 
@@ -123,7 +121,7 @@ The exact scheme samples the variance at the dates exactly but still replaces it
 
 ## Files
 
-One file per case for `variance-*`, `band-*`, `bias-*` and `coverage-*`. Each records its seed, command, commit, package versions and source hashes. Variance, bias and coverage ran at commit `6c29b52` and the band at `15d4d65`. The estimators did not change between them beyond a shorter Newton iteration and a faster integral for the known part. On the same paths, old and new code agree to 1e-12 on the known parts and to rounding error on the remainders. The coverage files leave out the 1,000 single estimates to save space; the seed reproduces them.
+The four JSON tables group the reported statistics by case. The bias table retains the monthly estimate and its difference from the finest grid. [Seeds, commands and original checksums](../REPRODUCE.md) allow the experiment to be repeated.
 
 ## Coverage in full
 

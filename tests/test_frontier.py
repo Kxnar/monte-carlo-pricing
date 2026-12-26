@@ -19,11 +19,12 @@ RESULTS = ROOT / "results" / "frontier-v1"
 with patch.object(sys, "path", [*sys.path, str(ROOT / "benchmarks")]):
     import frontier
     import matched_accuracy
+    from study_records import load_record
 
 
 class FrontierTests(unittest.TestCase):
     def test_single_control_replays_without_the_other_two(self):
-        data = json.loads((RESULTS / "frontier-monthly-K100.json").read_text(encoding="utf-8"))
+        data = load_record(RESULTS / "frontier-monthly-K100.json")
         row = next(r for r in data["rows"] if r[:3] == ["geometric", 4096, 0])
         with patch.object(frontier.Problem, "controls", side_effect=AssertionError("extra controls")):
             price, se, *_ = frontier.estimate(data["problem"], *row[:3])
@@ -49,7 +50,7 @@ class FrontierTests(unittest.TestCase):
         self.assertIn(report.strip(), (RESULTS / "FINDINGS.md").read_text(encoding="utf-8"))
         expected_lines = []
         for name in frontier.PROBLEMS:
-            data = json.loads((RESULTS / f"frontier-{name}.json").read_text(encoding="utf-8"))
+            data = load_record(RESULTS / f"frontier-{name}.json")
             summary = frontier.summarise(data)
             for target in (1e-2, 1e-3, 1e-4, 1e-5):
                 times = frontier.time_to(summary, target)
@@ -69,7 +70,7 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(report.splitlines()[2:], expected_lines)
 
     def test_held_out_prices_reach_the_common_target(self):
-        reference = json.loads(matched_accuracy.REFERENCE.read_text(encoding="utf-8"))["reference"]
+        reference = load_record(matched_accuracy.REFERENCE)["reference"]
         errors = {"smooth": [], "geometric": []}
         with (RESULTS / "held-out-prices.csv").open(encoding="utf-8") as file:
             for row in csv.DictReader(file):

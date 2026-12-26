@@ -2,20 +2,22 @@
 
     python benchmarks/split_figures.py --law results/scaling-law-v1 --split results/split-v1 --frontier results/frontier-v1
 
-DIR/law.svg        gains of the three estimators against the total variance, predicted and simulated
-DIR/variance.svg   variance per path against plain Monte Carlo, every case and strike
-DIR/coverage.svg   how often a 95% interval holds, against the expected number of paths in the band
-DIR/frontier.svg   error against seconds, set-up included. The three-control and unsmoothed
+DIR/law.png        gains of the three estimators against the total variance, predicted and simulated
+DIR/variance.png   variance per path against plain Monte Carlo, every case and strike
+DIR/coverage.png   how often a 95% interval holds, against the expected number of paths in the band
+DIR/frontier.png   error against seconds, set-up included. The three-control and unsmoothed
                    split estimators are left out for legibility; `frontier.py table` prints them.
 """
 import argparse
-import json
 from pathlib import Path
 import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from heston_figures import finish, plt                                   # also sets the common style
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from study_records import load_record as load
 from matplotlib.lines import Line2D
 from frontier import PROBLEMS, summarise
 from split_study import CASES, METHODS
@@ -29,8 +31,17 @@ TITLES = {"monthly-K100": "GBM, monthly, K = 100", "stress-52": "GBM, 52 fixings
           "C-100": "Heston C, K = 100", "C-80": "Heston C, K = 80"}
 
 
-def load(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+plt.rcParams.update({"font.size": 9, "axes.edgecolor": "#e7e7e7", "text.color": "#191919",
+                     "axes.labelcolor": "#666666", "xtick.color": "#666666", "ytick.color": "#666666",
+                     "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True,
+                     "grid.color": "#e7e7e7", "grid.linewidth": .6, "svg.hashsalt": "heston"})
+
+
+def finish(figure, handles, path):
+    figure.legend(handles=handles, loc="lower center", ncols=len(handles), frameon=False, labelcolor="#666666")
+    figure.tight_layout(rect=(0, .05, 1, .98))
+    figure.savefig(path, dpi=200)
+    plt.close(figure)
 
 
 def handle(method, **options):
@@ -59,7 +70,7 @@ def law(folder):
     axes[0].set_ylabel("times less variance per path")
     finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")]
            + [Line2D([], [], color="#666666", lw=2, label="predicted, nothing fitted"),
-              Line2D([], [], color="#666666", lw=1.5, ls="--", label="powers -1, -3/2, -2")], folder/"law.svg")
+              Line2D([], [], color="#666666", lw=1.5, ls="--", label="powers -1, -3/2, -2")], folder/"law.png")
 
 
 def variance(folder):
@@ -78,7 +89,7 @@ def variance(folder):
     axis.minorticks_off()
     axis.set_title("How many times less variance per path than plain Monte Carlo", loc="left", fontsize=10)
     axis.set_xlabel("variance reduction (cost per path not included)")
-    finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")], folder/"variance.svg")
+    finish(figure, [handle(m, ls="") for m in ("geometric", "split", "smooth")], folder/"variance.png")
 
 
 def coverage(folder):
@@ -98,7 +109,7 @@ def coverage(folder):
     axis.set_title("How often a nominal 95% interval contains the price", loc="left", fontsize=10)
     axis.set_xlabel("expected number of simulated paths in the band G < K < A")
     axis.set_ylabel("coverage, % of 1,000 repeats")
-    finish(figure, [handle(m, ls="") for m in ("split", "smooth")], folder/"coverage.svg")
+    finish(figure, [handle(m, ls="") for m in ("split", "smooth")], folder/"coverage.png")
 
 
 def frontier(folder):
@@ -129,7 +140,7 @@ def frontier(folder):
     for axis in axes[:, 0]:
         axis.set_ylabel("root-mean-square error")
     figure.suptitle("Error against time on one thread", x=.01, ha="left", fontsize=11)
-    finish(figure, [handle(m) for m in shown], folder/"frontier.svg")
+    finish(figure, [handle(m) for m in shown], folder/"frontier.png")
 
 
 def main():

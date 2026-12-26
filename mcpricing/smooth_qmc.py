@@ -174,7 +174,7 @@ def price_asian_smooth_rqmc(model, contract, n_points, n_randomisations, seed, *
     Under GBM the estimate is unbiased. Under Heston the known part is exact and the remainder
     has the time-stepping bias of the qe scheme with ``steps`` steps per fixing interval. One
     independent observation is one randomisation, as in qmc.price_asian_rqmc. Nothing is fitted;
-    WIDENED, SCALE and the orderings were fixed on pilot runs (results/rqmc-smooth-v1).
+    WIDENED, SCALE and the orderings were fixed on pilot runs.
     """
     choice = "native" if native.use_native(backend) else "numpy"
     times, strikes = contract.fixing_times, (contract.strike,)

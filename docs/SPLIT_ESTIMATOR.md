@@ -84,22 +84,13 @@ Three other cases can break the scaling law.
 | 60% | 149 | 161 (0.58) | 2,885 | 2,840 (47) | 67,590 | 64,800 (710) |
 | 80% | 81.01 | 89.3 (0.27) | 1,057 | 1,010 (17) | 18,810 | 17,300 (220) |
 
-![Predicted and simulated gains](../results/scaling-law-v1/law.svg)
+![Predicted and simulated gains](../results/scaling-law-v1/law.png)
 
 Across these 18 comparisons the largest absolute relative difference from simulation is 9.26%, at 80% volatility. Simply using the limiting coefficients gives a different result. For this schedule they are approximately 58.1123, 985.999 and 13,735.64 multiplying `h⁻²`, `h⁻³` and `h⁻⁴`. At 80% volatility the latter two overstate the observed gains by 91% and 94%. The calculation also covers strikes away from the money, uneven dates, interest and dividends. On the five contracts of the workbench, at one strike each, it is within 17% of the simulated gain for the control, 7% for the split and 11% for the smoothed split.
 
 An independent small-noise calculation recovered the same powers and limiting coefficients for the monthly Black-Scholes grid.
 
-**Under Heston.** Given the path of the variance, the log-returns are independent normals. The averages above can therefore be computed for each variance path and then averaged over paths. This needs a simulation of the variance, but not of any price, and again nothing is fitted. At the money ([`results/gain-predictions-v1`](../results/gain-predictions-v1/FINDINGS.md), predicted / simulated):
-
-| Heston case | Control | Split | Smoothed split |
-|---|---:|---:|---:|
-| A, mild | 766 / 804 | 92,400 / 94,900 | 4,080,000 / 4,330,000 |
-| B, equity-like | 421 / 459 | 99,600 / 104,000 | 4,840,000 / 4,820,000 |
-| C, hard | 240 / 263 | 164,000 / 171,000 | 10,500,000 / 11,800,000 |
-| D, ten years | 41 / 53 | 704 / 959 | 4,130 / 5,710 |
-
-It is a leading term for small variance, and over ten years it is off by up to a factor of 1.7.
+**Under Heston.** Given the path of the variance, the log-returns are independent normals. The averages above can therefore be computed for each variance path and then averaged over paths. This needs a simulation of the variance, but not of any price, and again nothing is fitted.
 
 For the small-noise argument under Heston, multiply `v_0` and `θ` by `λ` and `ξ` by `√λ`. The equation for `v` is then solved by `λ` times the old variance path, so `L` and `V` are of order `λ`, with strike and carry scaled as above using `√λ`. The same powers require a nondegenerate conditional return direction and enough integrability to take the limit inside the variance-path average. In particular the conditional density at the strike and its square multiply moments of the band height. Positive moments of the spread alone do not establish this. The Heston results below are numerical evidence for these families. The approach can be slow. For the smoothed split in case B, the slope is between -1.97 and -2.08 over a factor of 1,024 in variance. In case C, with correlation -0.9 and a very volatile variance, the slopes reach -0.92 and -1.94 only at the smallest sizes. At its actual size the control's gain there falls with a power between -0.5 and -0.7, so it fades more slowly than the law says.
 
@@ -127,8 +118,6 @@ Vega is taken with respect to a relative change of all volatilities. Under Hesto
 
 **Orders.** The smoothed remainder is `f D²/2`. A derivative in `u` divides its size by at most `s = √L`. The plain estimators of delta and gamma grow in the same way, so the gains stay of order `R⁴`. Multiplying the unsmoothed remainder by the likelihood-ratio weight of a shift of the first return is unbiased as well. It keeps the order `R³` with a worse constant.
 
-**Measured.** Straight lines through the gains of the variance families have slope 0.87 to 1.28 in `R` for the control's delta and gamma, 2.8 to 3.4 for the split and 3.8 to 4.6 for the smoothed split. For Heston case B at the money the control gains a factor of 42 for delta and the smoothed split 859,000 ([all gains and checks](../results/split-greeks-v1/FINDINGS.md)).
-
 ## 6. What is unbiased, and for what
 
 - One observation is one path. The sample standard deviation divided by the square root of the path count estimates sampling error only. It cannot detect time-stepping bias.
@@ -140,7 +129,7 @@ Vega is taken with respect to a relative change of all volatilities. Under Hesto
 
 - **The split without smoothing, in small samples.** If no path lands in the band, the sample variance is zero. The error bar can be trusted only when several dozen paths are expected there. In case C at strike 120 one path in 9,500 reaches it, and a 95% interval from 256 paths holds 2% of the time. Smoothing improves coverage in these tests ([measurements](../results/split-v1/FINDINGS.md)).
 - **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.
-- **Correlation close to ±1.** The last integral uses six Gauss-Legendre nodes. As `|ρ|` approaches one the normal density becomes narrow compared with the interval, and six nodes miss its peak. At `ρ = -0.999` this does not matter, at `-0.9999` it costs 3% of gamma in a two-date test ([check](../results/verify-greeks-v1/FINDINGS.md)).
+- **Correlation close to ±1.** The last integral uses six Gauss-Legendre nodes. As `|ρ|` approaches one the normal density becomes narrow compared with the interval, and six nodes miss its peak.
 - **Long maturities.** `V` grows with `T`, the band widens and the gain falls.
 - **When a deterministic price is available.** The [recursions](REFERENCE_PRICES.md) reached a price RMSE of 0.00001 on all six [timed contracts](../results/frontier-v1/FINDINGS.md). Which method was fastest depended on the contract and target.
 - **Tried and not kept.** Sampling the variance from an exponentially tilted law handles the first problem in principle. Tilting a noncentral chi-square gives another one, so the weights are exact and cheap. In case C at strike 80 it cut the variance only about 3.5 times, at the price of a pilot run.

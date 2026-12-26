@@ -1,8 +1,6 @@
 """Discretely monitored down-and-out European put under GBM: reference and Greek estimators.
 
 Contract: pays exp(-r T) (K - S_T)^+ prod_{i=1}^m 1_{S_{t_i} > B} for 0 < B < min(S_0, K).
-Full derivations of the deterministic recursion, omitted boundary terms, FD trade-off,
-likelihood-ratio scores and Glasserman-Staum recursions live in docs/BARRIER_GREEKS.md.
 
 Deterministic reference:
 - barrier_put_reference: composite Gauss-Legendre recursion on the survival density of

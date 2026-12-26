@@ -7,7 +7,7 @@ that unknown mean. Compute the remaining geometric and known-part means by
 Fourier inversion under the continuous law and the simulated monthly law.
 For coverage, integrate the conditional payoff by normal CDF differences.
 """
-import json
+from study_records import load_record
 import math
 from pathlib import Path
 
@@ -60,7 +60,7 @@ def means(strikes, *, discrete=False, steps=1):
 def pilot_slopes():
     """Use the original pilot streams and only the single control."""
     from frontier import Problem, PILOT_BLOCKS, stable_seed
-    record = json.loads((RESULTS / "frontier-v1/frontier-C-100.json").read_text(encoding="utf-8"))
+    record = load_record(RESULTS / "frontier-v1/frontier-C-100.json")
     problem = Problem("C", (100.,))
     for method, n, run, *_ in record["rows"]:
         if method == "geometric":
@@ -110,7 +110,7 @@ def smooth(k, x, mu, sd):
 
 
 def coverage(repeats=2048):
-    reference = json.loads((RESULTS / "heston-reference-v1/case-C.json").read_text(encoding="utf-8"))
+    reference = load_record(RESULTS / "heston-reference-v1/case-C.json")
     truth = reference["prices"][0]  # strike 80
     known = means([80])[0, 1]
     hits = {256: 0, 4096: 0}

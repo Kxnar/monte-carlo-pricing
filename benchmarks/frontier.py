@@ -23,7 +23,7 @@ Timings are only valid on a quiet machine. CPU seconds are stored too: their mea
 runs does not count time spent waiting for a core. A single value is rounded to 1/64 s.
 """
 import argparse
-import json
+from study_records import load_record
 import math
 from pathlib import Path
 import sys
@@ -116,7 +116,7 @@ def recursion(name, settings):
 
 def run(name, folder):
     path = folder/f"frontier-{name}.json"
-    if path.exists():
+    if path.exists() or path.with_suffix(".json.gz").exists():
         return
     case, strike = PROBLEMS[name]
     reference = Problem(case, (strike,)).prices[0]
@@ -204,7 +204,7 @@ def main():
         for name in args.problems:
             run(name, args.output)
         return
-    records = [json.loads((args.output/f"frontier-{name}.json").read_text(encoding="utf-8")) for name in args.problems]
+    records = [load_record(args.output/f"frontier-{name}.json") for name in args.problems]
     if args.stage == "targets":
         targets_table(records)
         return

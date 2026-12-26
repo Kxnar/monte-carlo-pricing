@@ -82,7 +82,7 @@ class AsianClaimTests(unittest.TestCase):
                     self.assertGreater(limit[2]/powers[2]/observed[2]-1, .93)
 
     def test_monthly_control_bias_cannot_be_removed_by_more_paths(self):
-        record = json.loads((ROOT / "results/split-v1/variance-C.json").read_text(encoding="utf-8"))
+        record = json.loads((ROOT / "results/split-v1/variance.json").read_text(encoding="utf-8"))["C"]
         i = record["strikes"].index(100)
         slope = record["coefficients"][i][0][0]
         continuous = diagnostic.means([100])[0]

@@ -14,7 +14,7 @@ with b_i = Cov(Y_i, log G) / s. For one stock every b_i is positive, A increases
 G < K < A is one interval. In a basket b_i is negative for a price that tends to fall when the average
 rises. A is then large at both ends. log A(x) is still convex, so {A <= K} is one interval (x1, x2)
 or empty, and the band is all of x < x_G outside it: (-inf, x1) and (x2, x_G). Integrating only the
-piece next to x_G would leave a bias. The derivation is in docs/notes/baskets.md.
+piece next to x_G would leave a bias.
 """
 from dataclasses import dataclass
 from functools import cached_property
