@@ -28,7 +28,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: python -m pip install .
+      # Editable, so that the tests, which import from this folder, find the compiled extension.
+      - run: python -m pip install -e .
       - run: python -c "from mcpricing import native; assert native.available(), 'native extension failed to build'; print(native.backend_info())"
       - name: Only the AVX2 unit may contain AVX instructions
         run: |
@@ -52,7 +53,7 @@ jobs:
       - run: python -m pip install .
       - name: Verify graceful fallback disabled and explicit error raised
         run: |
-          python - <<'EOF'
+          python -P - <<'EOF'
           from mcpricing import native
           from mcpricing.gbm import AsianPut, GBM
           assert not native.available(), "expected native.available() to be False without a compiler"
