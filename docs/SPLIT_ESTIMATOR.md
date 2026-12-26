@@ -1,6 +1,6 @@
 # Splitting an Asian put into a known part and a small remainder
 
-The usual way to price an arithmetic Asian option by simulation is to use the geometric Asian option as a control variate. This note explains how much that can gain and where the gain ends, and derives a better use of the same information. The code is in `mcpricing/conditioning.py`. The measurements are in [`results/split-v1`](../results/split-v1/FINDINGS.md).
+The usual way to price an arithmetic Asian option by simulation is to use the geometric Asian option as a control variate. This note explains how much that can gain and where the gain ends, and derives a better use of the same information. The code is in `mcpricing/conditioning.py`, `scaling.py` (section 4) and `split_greeks.py` (section 5). The measurements are in [`results/split-v1`](../results/split-v1/FINDINGS.md).
 
 Notation: `A` and `G` are the arithmetic and geometric averages of the stock at the fixings `t_1 < ... < t_m = T`, and `K` is the strike. Discounting is left out of the formulas.
 
@@ -50,19 +50,28 @@ Replacing a random variable by its conditional mean never raises the variance an
 
 ## 4. How the three gains scale
 
-Each step improves the power of `σ²T`, not only the constant. Under GBM the leading terms can be computed without simulation. Given `log G` the log-prices are normal, so `V` is a quadratic form in normals, and its moments follow from its cumulants.
+Let `L` be the variance of `log G` and `D = KV/2` the height of the band `A - G` at `G = K`. Let `f` be the density of `G` at the strike.
 
-Let `f` be the density of `G` at the strike and `D = KV/2` the height of the band `A - G` there, with `V` taken given `G = K`.
+- **Plain simulation.** The variance of the payoff is of order `L`.
+- **Control.** The noise is `GV/2` on the paths that end in the money. Integrating over `log G` gives the variance that the best coefficient leaves, of order `E[V]²`.
+- **Split.** With `G = K - y`, the remainder is `D - y` for `0 < y < D`. Its second moment is `f E[D³]/3`. Since `f` is of order `1/√L`, this is of order `E[V]³/√L`.
+- **Smoothed split.** Averaging over `y` as well leaves `f D²/2` on every path, whose variance is `f² Var(D²)/4`, of order `E[V]⁴/L`.
 
-- **Control.** The noise is `GV/2` on the paths that end in the money. Integrating over `log G` gives the variance that the best coefficient leaves.
-- **Split.** With `G = K - y`, the remainder is `D - y` for `0 < y < D`. Its second moment is `f E[D³]/3`. Since `f` is of order `1/(σ√T)` and `D` of order `σ²T`, this is of order `(σ√T)^5`.
-- **Smoothed split.** Averaging over `y` as well leaves `f D²/2` on every path, whose variance is `f² Var(D²)/4`, of order `(σ√T)^6`.
+So the three gains are of order
 
-Divided into the variance of the payoff, which is of order `(σ√T)²`, these give gains of order
+$$R^2,\qquad R^3,\qquad R^4\qquad\text{with}\qquad R=\frac{\sqrt{\operatorname{Var}(\log G)}}{\mathbb E[V]} .$$
+
+`R` compares the noise that both averages share with the gap between them. The argument uses only that `A` is a weighted average of lognormals and `G` the matching geometric average, so it holds for baskets too. For an Asian option both `L` and `E[V]` are proportional to `σ²T`. The gains are then of order
 
 $$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2}.$$
 
-`predicted_gains` computes the constants. There is nothing to fit. Here is the at-the-money case with twelve monthly fixings, one year and no interest ([`results/scaling-law-v1`](../results/scaling-law-v1/FINDINGS.md), 2^20 paths per row, jackknife standard errors):
+**What it needs.** `V` must be small, `L` bounded, and the strike a fixed number of standard deviations of `log G` from its mean. The powers can fail in three ways:
+
+- The forward prices at the fixings (or of the assets) differ by more than the noise does. The gap then has a part that does not shrink with the noise. This happens with a fixed carry `(r - q)T` and a falling volatility.
+- `L` grows without bound. The variance of a put cannot exceed `K²/4`, so the gains then grow more slowly than the powers of `R`.
+- An asset in a basket moves against the basket. `A` is then not increasing in the direction of `log G`, and the band can have two pieces.
+
+**The constants.** `mcpricing/scaling.py` computes them. There is nothing to fit. Given `log G` the log-prices are normal, so `V` is a quadratic form in normals, and its moments follow from its cumulants. Under GBM no simulation is needed. Here is the at-the-money case with twelve monthly fixings, one year and no interest ([`results/scaling-law-v1`](../results/scaling-law-v1/FINDINGS.md), 2^20 paths per row, jackknife standard errors):
 
 | Volatility | Control, predicted | simulated | Split, predicted | simulated | Smoothed, predicted | simulated |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -77,21 +86,54 @@ $$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2
 
 The prediction drops terms of higher order in `σ√T`. It is off by at most 10%, at 80% volatility. The calculation also covers strikes away from the money, uneven dates, interest and dividends. On the five contracts of the workbench, at one strike each, it is within 17% of the simulated gain for the control, 7% for the split and 11% for the smoothed split.
 
-The powers themselves need the carry `(r - q)T` to be small against `σ√T`. With a fixed carry and a falling volatility, the forward prices at the fixings differ by more than the noise does. The gap between the averages then has a part that does not shrink, and the gains grow more slowly than the powers say. `predicted_gains` includes this.
+I derived these orders here. A second derivation, made without sight of the code, gave the same orders and constants, and the three ways to fail. A short literature search did not turn them up, but they may well be known.
 
-I derived these orders here. A second derivation, made without sight of the code, gave the same orders and constants. A short literature search did not turn them up, but they may well be known.
+**Under Heston.** Given the path of the variance, the log-returns are independent normals. The averages above can therefore be computed for each variance path and then averaged over paths. This needs a simulation of the variance, but not of any price, and again nothing is fitted. At the money ([`results/gain-predictions-v1`](../results/gain-predictions-v1/FINDINGS.md), predicted / simulated):
 
-**Under Heston.** Multiply `v_0` and `θ` by `λ` and `ξ` by `√λ`. The equation for `v` is then solved by `λ` times the old variance path, so every log-return has a random part of order `√λ`, and `V` is of order `λ`. The steps above go through with `λ` in the place of `σ²T`, provided the moments of `V` they use are finite. The powers are the same. The constants are not: they now contain moments of the random total variance, and there is no closed formula for them here.
+| Heston case | Control | Split | Smoothed split |
+|---|---:|---:|---:|
+| A, mild | 766 / 804 | 92,400 / 94,900 | 4,080,000 / 4,330,000 |
+| B, equity-like | 421 / 459 | 99,600 / 104,000 | 4,840,000 / 4,820,000 |
+| C, hard | 240 / 263 | 164,000 / 171,000 | 10,500,000 / 11,800,000 |
+| D, ten years | 41 / 53 | 704 / 959 | 4,130 / 5,710 |
 
-The simulations agree, but the approach can be slow. For the smoothed split in case B, the slope is between -1.97 and -2.08 over a factor of 1,024 in variance. In case C, with correlation -0.9 and a very volatile variance, the slopes reach -0.92 and -1.94 only at the smallest sizes. At its actual size the control's gain there falls with a power between -0.5 and -0.7, so it fades more slowly than the law says.
+It is a leading term for small variance, and over ten years it is off by up to a factor of 1.7.
 
-## 5. What is unbiased, and for what
+The powers are the same. Multiply `v_0` and `θ` by `λ` and `ξ` by `√λ`. The equation for `v` is then solved by `λ` times the old variance path, so `L` and `V` are of order `λ`, provided the moments of `V` they use are finite. The approach can be slow. For the smoothed split in case B, the slope is between -1.97 and -2.08 over a factor of 1,024 in variance. In case C, with correlation -0.9 and a very volatile variance, the slopes reach -0.92 and -1.94 only at the smallest sizes. At its actual size the control's gain there falls with a power between -0.5 and -0.7, so it fades more slowly than the law says.
+
+## 5. Delta, gamma and vega
+
+**Why the control is much weaker here.** The derivative of the payoff in the spot is `-A/S_0` where `A < K` and zero elsewhere, so it jumps at the strike. The control has the same jump, but where `G` crosses `K`. On the paths with `G < K < A` the two disagree by the whole height of the jump, and no coefficient can mend that. The noise left in delta is therefore about
+
+$$\frac{K^2}{S_0^2}\,P(G<K<A)\approx\frac{K^2}{S_0^2}\,\frac{fK\,\mathbb E[V]}2,$$
+
+which is of order `1/R`, while the noise of the plain delta is of order one. The gain is of order `R` instead of `R²`. Gamma needs a likelihood-ratio weight, which multiplies both variances by the same order, so its gain is also `R`. For vega the jump has the height by which `log G` itself moves. That is near zero at the money, where the gain is larger, and not elsewhere.
+
+**Differentiating the remainder.** The remainder jumps from `A - K` to zero where `G` crosses `K`, so it cannot be differentiated path by path either. Its smoothed form can. Write it as an integral over `y = log(G/K)`. For a path with log-prices `l_j` relative to the strike, regression on `log G` gives the path that has `log G = y`:
+
+$$K\int_{-\infty}^0\left(A(y)-1\right)^+f(y)\,dy,\qquad A(y)=\frac1m\sum_je^{\,l_j-B_j(\log G-y)},\qquad B_j=\frac{\operatorname{Cov}(l_j,\log G)}{\operatorname{Var}(\log G)},$$
+
+with `f` the normal density of `log G` (relative to `K`), mean `M` and variance `s²`. Now the upper edge `y = 0` does not move with any parameter, and the lower one is where `A = 1`, so it adds nothing to a first derivative.
+
+With `u = log S_0`, each `l_j` and `log G` move by one. At fixed `y` the log-prices then move by `c_j = 1 - B_j`, and `log f` by `x/s` with `x = (y - M)/s`. Writing `S_j(y)` for the terms of the average,
+
+$$\frac{\partial}{\partial u}:\quad\int_{y_A}^0\Big[\tfrac1m\sum_jc_jS_j+(A-1)\frac xs\Big]f\,dy .$$
+
+The second derivative has the integrand `mean(c_j² S_j) + 2 (x/s) mean(c_j S_j) + (A-1)(x²-1)/s²` and one term from the lower edge, `mean(c_j S_j)² f / mean(B_j S_j)` at `y_A`. Delta is the first derivative divided by `S_0`, and gamma is the second minus the first, divided by `S_0²`.
+
+Vega is taken with respect to a relative change of all volatilities. Under Heston this multiplies the path of the variance by a constant, for every set of random numbers, so its derivative is exact for the simulated scheme too. The known part is differentiated in closed form under GBM and under the integral sign under Heston, except for vega, which there uses differences of the integral.
+
+**Orders.** The smoothed remainder is `f D²/2`. A derivative in `u` divides its size by at most `s = √L`. The plain estimators of delta and gamma grow in the same way, so the gains stay of order `R⁴`. Multiplying the unsmoothed remainder by the likelihood-ratio weight of a shift of the first return is unbiased as well. It keeps the order `R³` with a worse constant.
+
+GREEK-NUMBERS
+
+## 6. What is unbiased, and for what
 
 - One observation is one path. Standard errors are the usual ones.
 - The known part belongs to the continuous-time model. The remainder is simulated with a finite number of variance steps, so the estimator is biased by the time-stepping error of the remainder alone.
 - Under GBM the paths are exact and there is no such bias.
 
-## 6. Where it stops working
+## 7. Where it stops working
 
 - **The split without smoothing, in small samples.** If no path lands in the band, the sample variance is zero. The error bar can be trusted only when several dozen paths are expected there. In case C at strike 120 one path in 9,500 reaches it, and a 95% interval from 256 paths holds 2% of the time. Smoothing gives every path a positive value and repairs most of this ([measurements](../results/split-v1/FINDINGS.md)).
 - **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.

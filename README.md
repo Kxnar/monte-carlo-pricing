@@ -6,11 +6,13 @@ An Asian option pays on the average price over a set of dates. That average has 
 
 ## What I found
 
-**The textbook control fades as volatility and maturity grow.** Its gain falls like 1/(σ²T), because it cannot see the gap between the two averages. The same information can be used better. Split the payoff into a part whose mean is known exactly and a small remainder, and simulate only the remainder. That gains (σ²T)^(-3/2). Averaging the remainder over one direction by quadrature gains (σ²T)^(-2).
+**One ratio decides how much each method gains.** The control removes the noise that the two averages share. What it leaves is the gap between them, which it cannot see. Let `R` be the shared noise divided by the gap. The control then cuts the variance by a factor of order `R²`. The same information can be used better. Split the payoff into a part whose mean is known exactly and a small remainder, and simulate only the remainder: that gains `R³`. Averaging the remainder over one direction by quadrature gains `R⁴`.
 
-![Gains of the three estimators against total variance under Black-Scholes and two Heston models](results/scaling-law-v1/law.svg)
+For an Asian option `R` is proportional to 1/(σ√T), so the control fades as volatility and maturity grow.
 
-On the left the lines are predictions with nothing fitted, and the points are simulations. In the other two panels the variance is random (the Heston model), and the dashed lines only show the powers. [The derivation](docs/SPLIT_ESTIMATOR.md) is short, and [the results](results/scaling-law-v1/FINDINGS.md) include the case where the powers set in slowly.
+![Gains of the three estimators against total variance under Black-Scholes and two Heston models](results/gain-predictions-v1/law.svg)
+
+The points are simulations. The lines are predictions with nothing fitted, also in the two panels where the variance is random (the Heston model). Of 111 predictions, 98 are within a factor of 1.25 of the simulated gain, over gains from 9.6 to 360 billion. [The derivation](docs/SPLIT_ESTIMATOR.md) is short and says when the powers fail. [The predictions](results/gain-predictions-v1/FINDINGS.md) and [the simulations](results/scaling-law-v1/FINDINGS.md) are recorded separately.
 
 **The size of the gain.** This table counts how many times less variance each method has per path than plain Monte Carlo:
 
@@ -81,6 +83,7 @@ This prices one option four ways and prints each price, its standard error and i
 |---|---|
 | [What do Sobol' points add?](results/rqmc-v1/FINDINGS.md) | With the right path construction, 10.5 to 151 times less error than plain Monte Carlo at 1,024 points. Once both use the textbook control, 2.8 to 7.4 times. |
 | [And on top of the smoothed split?](results/rqmc-smooth-v1/FINDINGS.md) | Under Black-Scholes, another 35 to 93 times less error at 4,096 paths. Under Heston only 1.7 to 14 times, and where rare paths carry the variance the error bars are too narrow. |
+| [Is multilevel Monte Carlo still worth it under Heston?](results/heston-mlmc-v1/FINDINGS.md) | Not for the one-year contracts, down to an error of 0.001. Good controls remove the time-stepping error as well as the noise, so there is nothing left for more levels to do. In the hardest case, three controls save a factor of 77,000 and multilevel without them a factor of 7. |
 | [Why is the simple delta of a barrier option wrong?](results/barrier-greeks-v1/FINDINGS.md) | Differentiating the payoff ignores the jump at the barrier. For one monthly-monitored put it converges to −0.145 where the delta is +0.060, however many paths are used. Simulating only the paths that survive fixes this. Against the standard unbiased method it gains a median factor of 1.5 per CPU second for delta and 6.2 for vega. |
 | [When does importance sampling pay for its tuning?](docs/EUROPEAN.md) | It cut the variance of a European put about 9.5 times, but a single price does not repay the search. |
 

@@ -1,6 +1,6 @@
 """Do the gains of the control, the split and the smoothed split survive differentiation?
 
-    python benchmarks/greeks_study.py variance --output results/split-greeks-v1     (also: law, accuracy, coverage)
+    python benchmarks/greeks_study.py variance --output results/split-greeks-v1     (also: law, accuracy, repeat, coverage)
     python benchmarks/greeks_study.py report --output results/split-greeks-v1       (tables and gains.svg)
 
 Price, delta, gamma and vega (a relative change of all volatilities) of an arithmetic Asian put, by
@@ -16,6 +16,8 @@ A gain is the variance of plain over that of the method, per path. Stages:
                mean; Heston B and C at the money with the variance times 1/256 to 4
     variance   the 19 contracts of split_study.py
     accuracy   smooth against the deterministic references of the same 19 contracts
+    repeat     400 fresh samples of 16,384 paths for each GBM contract, whose references are exact:
+               the z-scores should have mean 0 and mean square 1 (added after accuracy had been seen)
     coverage   95% normal intervals of smooth at 1,024 and 4,096 paths, 2,000 repeats (500 in case D)
 
 One file per stage and case; finished files are skipped.
@@ -150,6 +152,18 @@ def accuracy(name):
     return dict(greeks=GREEKS, paths=n, rows=rows)
 
 
+def repeat(name, samples=400, n=2**14):
+    _, model, contract = problems("repeat", name)[0]
+    reference, _ = references(model, contract, name)
+    z = []
+    for i in range(samples):
+        e = price_with_greeks(model, contract, n_paths=n, seed=stable_seed(ROOT_SEED, "repeat", name, i))
+        z.append((np.array([getattr(e, g) for g in GREEKS])-reference)/e.standard_errors)
+    print("repeat", name, np.mean(z, axis=0).round(3).tolist(), np.mean(np.square(z), axis=0).round(3).tolist(), flush=True)
+    return dict(greeks=GREEKS, paths=n, samples=samples, mean=np.mean(z, axis=0), mean_square=np.mean(np.square(z), axis=0),
+                beyond=np.mean(np.abs(z) > 1.96, axis=0))
+
+
 def coverage(name):
     """How often the 95% interval holds the mean of a long run: the time-stepping bias is not the subject here."""
     rows = []
@@ -193,6 +207,11 @@ def report(folder):
     print("\nAgainst the references, by Greek: largest |z|, number beyond 1.96, mean square of z")
     for g, z in zip(GREEKS, scores.T):
         print(f"{g}: {abs(z).max():.2f}, {np.sum(abs(z) > 1.96)} of {len(z)}, {np.mean(z*z):.2f}")
+    print("\nRepeats against the exact references: mean of z, mean square of z, share beyond 1.96\n")
+    for name in GBM_CASES:
+        r = load("repeat", name)
+        print(f"{name}: "+"; ".join(f"{g} {a:+.2f}, {b:.2f}, {100*c:.1f}%"
+                                    for g, a, b, c in zip(GREEKS, r["mean"], r["mean_square"], r["beyond"])))
     held = [(name, r["strike"], r["coverage"]) for name in CASES for r in load("coverage", name)["rows"]]
     print("\nCoverage of 95% intervals, % \n\n| case | strike | "+" | ".join(f"{g}, {n}" for n in SIZES for g in GREEKS)+" |\n|---|"+"---:|"*9)
     for name, strike, c in held:
@@ -215,7 +234,7 @@ def report(folder):
 
 
 STAGES = {"law": (lambda name: variance(name, "law"), tuple(LAWS)), "variance": (variance, CASES),
-          "accuracy": (accuracy, CASES), "coverage": (coverage, CASES)}
+          "accuracy": (accuracy, CASES), "repeat": (repeat, tuple(GBM_CASES)), "coverage": (coverage, CASES)}
 
 
 def main():
