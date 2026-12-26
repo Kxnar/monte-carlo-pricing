@@ -63,6 +63,20 @@ class HestonAsianReferenceTests(unittest.TestCase):
         self.assertLess(abs(gaps[1]), 5e-3)
         self.assertAlmostEqual(gaps[0]/gaps[1], 4, delta=.1)
 
+    def test_the_default_range_holds_a_nearly_normal_variance(self):
+        """With 2 kappa theta / xi^2 = 100 the spread of the variance about its
+        mean, and not its exponential tail, decides how far the nodes must reach."""
+        model = Heston(kappa=5., xi=math.sqrt(.004))
+        self.assertAlmostEqual(model.feller_ratio, 100)
+        settings = dict(half_range=2., frequency=250.)
+        default = heston_asian_put_references(model, (.5, 1.), (100.,), **settings)
+        wide = heston_asian_put_references(model, (.5, 1.), (100.,), variance_max=.25, variance_nodes=96, **settings)
+        self.assertAlmostEqual(default.prices[0], wide.prices[0], delta=1e-8)
+
+    def test_lost_probability_is_refused(self):
+        with self.assertRaisesRegex(ArithmeticError, "total probability"):
+            heston_asian_put_references(Heston(), (1/365, 2/365, 3/365), (100.,), half_range=2., frequency=400.)
+
     def test_one_fixing_is_rejected(self):
         with self.assertRaises(ValueError):
             heston_asian_put_references(Heston(), (1.,), (100.,))
