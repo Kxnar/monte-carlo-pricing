@@ -207,3 +207,91 @@ the matrix products and the reflection, which stay in NumPy.
 
 `smooth_qmc` and `conditioning` still call NumPy: the package must work without the extension, and switching them is a
 decision about their interface, not about the kernel.
+
+# Pass 3
+
+## Stage 1: Sceptical review of pass 2
+
+Reviewed `native/smooth_kernel.hpp`, `qe_kernel.hpp`, `vector_math.hpp`, `philox.hpp`, `path_kernel.hpp`,
+`kernel_avx2.cpp`, `kernel_scalar.cpp`, `engine.cpp`, `parallel.hpp`, `bindings.cpp` and `mcpricing/native.py`.
+
+### Taylor truncation error & defects found and fixed
+
+On `d in [-r / beta_m, 0]` (`r = 0.25`), because `S_j(top) > 0` and `0 < beta_j <= beta_m`, every term
+`T_10(-u_j) - exp(-u_j)` satisfies `0 <= T_10(-u_j) - exp(-u_j) <= u_j^11 / 11!`, while
+`A(top) - 1 = mean_j S_j(top) (1 - exp(-u_j)) >= mean_j S_j(top) u_j exp(-u_j)`. Term-by-term, the relative
+truncation error at the root is bounded by `r^10 exp(r) / 11! <= 3.07e-14` for `r <= 0.25`, **provided** `P_10(d)`
+actually has its root in `[-0.25 / beta_m, 0]`. Moreover, `T_10'(-u) >= exp(-0.25) - 0.25^10 / 10! > 0.778` and
+`T_10''(-u) > exp(-0.25) > 0`, so `P_10` is strictly increasing and convex on `[-0.25 / beta_m, 0]` and has a root
+there iff `P_10(-0.25 / beta_m) <= 0`.
+
+| Defect | Consequence | Fix | Regression test |
+|---|---|---|---|
+| `SmoothKernel::live` ran 6 Newton steps on the even-degree polynomial `P_10(d)` before checking `abs(d * beta) <= 0.25` | On 10-year high-vol (`vol >= 1.5`), long intervals (`5x10y vol=1`), or paths with one huge fixing, `P_10(d)` bends up to `+inf` with no real root; Newton bounced into `[-0.25/beta, +0.25/beta]` (including positive `d`), giving >400% errors and negative remainders on both scalar and AVX2 | Check `taylor(c, -0.25 / beta) <= 0` *before* Newton (skipping 6 wasted iterations on wide bands) and clamp initial parabola guess to `[-0.25 / beta, 0]` | `test_taylor_switch_rejects_large_bands_and_spikes` |
+| `Math::exp` clamped `x < -708` to `-708` and `x > 709` to `709`; `SmoothKernel::direct` multiplied `log(average) * average` before dividing by `a[1]` and checked `a[0] <= tol` | Underflowing `exp(-0.5 * x^2)` returned `3.3e-308` instead of `0`, producing spurious nonzero remainders (`1.7e-58` to `7.8e-25`) on spike paths; overflowing `log(average) * average` drove `low -> -inf`, making `a[0] = -1 <= tol` falsely converge and return `NaN` instead of raising `ArithmeticError` | Return `0` for `x <= -708.4` and `+inf` for `x >= 709.78` in `Math::exp`; compute `log(average) * (average / a[1])` and check `abs(a[0]) <= tol` in `direct` | `test_extreme_overflow_and_underflow_match_numpy` |
+| `parallel_for` did not guard `std::vector<std::thread>` if `start(worker)` threw a non-`system_error` exception | Would call `std::terminate()` if a later thread creation threw `bad_alloc` | RAII `JoinGuard` joining started threads on unwind | Verified with existing `test_parallel_tasks` |
+
+### Checks that passed
+
+- **32-bit Box-Muller normal generator**: Because the `2^32` angle midpoints integrate every trigonometric polynomial
+  `cos^p(theta)` (`p < 2^32`) exactly, odd moments are exact `0`; exact analytical summation over all `2^32` radii
+  gives relative moment biases `-8.07e-11` (`p=2`), `-1.97e-9` (`p=4`), `-2.40e-8` (`p=6`), `-1.95e-7` (`p=8`).
+  Exact discrete tail probabilities `P(Z > Phi^{-1}(1 - p))` have relative error `-2.6e-8` at `2^-16`, `-5.2e-7` at
+  `2^-20`, `-1.1e-5` at `2^-24`, `-2.5e-4` at `2^-28`, `-7.4e-4` at `2^-30`, `-3.4e-3` at `2^-32`, and `-9.3e-3`
+  at `2^-33` (`z = 6.338`, 8 discrete radii above `z`; max normal `6.7636`).
+- **Neighbouring counters & empirical moments**: On 262,144 paths x 8 fixings (`SE = 2.0e-3`), max correlation across
+  fixings was `2.10 SE`, lag-1 across adjacent paths `2.61 SE`, squared lag-1 `3.55 SE`, cross-stream `2.32 SE`,
+  empirical moments 1..8 all within `1.67 SE`; AVX2 and scalar agree to `4.44e-16` across the `2^32` counter wrap.
+- **Alignment, odd path counts, threads**: Tested `n` in `{0, 1, 2, 3, 4, 5, 7, 31, 32, 33, 63, 64, 65, 127, 128, 129}`
+  at unaligned slice offsets `0..3` doubles on `smoothed_remainder` and `qe_moments` (max AVX2 vs scalar diff `< 1e-13`),
+  plus multi-thread exception propagation in both.
+
+## Stage 2: Whole-price baseline profile
+
+Recorded before any pass 3 optimization in `results/native-kernel-v3/profile-before.md` and `profile-before.json`
+(via `benchmarks/profile_whole_price.py` under `quiet.ps1`). Dominant costs:
+- **Heston `1e-3` (and ATM `1e-4`)**: `heston_known_part` takes 10–28 ms (70%–100% of price); `_heston_known` takes
+  57–193 ms (79%–100% of Greeks, calling `half_line` 6 times).
+- **GBM all targets & Heston `1e-5` (and OTM `1e-4`)**: `smoothed_remainder` / `remainder_derivatives` take 48%–94%
+  of runtime, followed by Heston variance paths (30%–41% before compiling the remainder; ~80% after).
+
+## Stage 3: Optimization log (one change at a time, interleaved A/B via `quiet.ps1`)
+
+Every `heston_known_part` variant was checked against baseline on 500 random valid Heston parameter sets (limit
+`1e-10 * spot`) and against 10 40-digit Decimal references (`moved <= 1e-38`).
+
+| Attempt | Change | Accuracy (500 random / 10 40-digit) | Interleaved A/B timing (`quiet.ps1`, 21 repeats) | Kept | Notes |
+|---|---|---|---|---|---|
+| K1 | Sinh `scale` from `0.5 / sqrt(Var(log G))` (fixed `c = +-0.5`) | `4.20e-15` / `1.42e-16` | `B-100`: `1.03x`, `B-80`: **`0.78x`**, `C-100`: `1.05x`, `C-80`: **`0.72x`** | **No** | Enlarging `scale` while keeping `c = 0.5` maps the `z = 0` pole closer to the real `t` axis, shrinking the analyticity strip and increasing OTM points (`266 -> 396`, `585 -> 907`). |
+| K2 | Gaussian saddle-point contour `c` backed off until `1.5 c` has finite moments | `1.33e-13` / `1.07e-16` | `B-100`: `0.98x`, `B-80`: **`0.87x`**, `C-100`: `1.01x`, `C-80`: **`0.91x`** | **No** | Heston's negative moment explosion (`c_- ~ -3.4` on C) blocks reaching the Gaussian saddle point, `exp(-i u k)` oscillation still forces the same halvings, and extra `_check_moments` calls add ~2 ms each. |
+| K3 | Earlier halving stop via `moved^2 <= 1e-3 * tol * prev_moved` | **`1.25e-08`** / `1.35e-15` | `0.99x–1.04x` (within spread) | **No** | Failed `1e-10` accuracy on oscillatory case 297 (lucky cancellation at one halving fooled the ratio bound). |
+| K1+K2 | Saddle contour + variance scale combined | **`1.64e-09`** / `1.07e-16` | `0.98x–1.07x` | **No** | Failed `1e-10` accuracy on case 23 and regressed `B-80`. |
+| K5a | Compiled C++ `native/heston_known.hpp`: backward Riccati sharing `(beta, d, decay, E)` across rows `1..m` + `half_line` + multi-strike + single-pass `(val, d/du, d2/du2)` | `3.14e-15` / `1.70e-16` | `B-100`: `7.30 -> 0.687 ms` (**10.6x**), `B-80`: `13.37 -> 2.31 ms` (**5.8x**), `C-100`: `9.48 -> 1.41 ms` (**6.7x**), `C-80`: `22.84 -> 5.65 ms` (**4.0x**); Greeks: **4.3x–12.1x**; multi-strike `B(80+100)`: **1.28x** | **Yes** | Per-entry adaptive halving only on individual rows that need it; `kernel_avx2.cpp` stays untouched (1 external symbol). |
+| K5b | Fast `cnorm`/`fast_cdiv` + unified `clog1p(0.5 c E)` (valid across both `short` and `inside` since `1 - g` and `1 - g e^{-d tau}` both lie in the open right half-plane) | `3.14e-15` / `1.70e-16` | `B-100`: `0.489 ms` (**14.9x** vs py), `B-80`: `1.92 ms` (**8.3x**), `C-100`: `1.08 ms` (**10.0x**), `C-80`: `3.89 ms` (**5.7x**); Greeks: **6.3x–15.7x** | **Yes** | Eliminated 3 `std::hypot` calls, 1 complex divide, 1 `log1p`, and 1 `atan2` per Riccati row. |
+| K5c | Defer real-part `log(|1 + 0.5 c E|^2)` into a per-row product `prod_r` flushed once per row (keeping per-step `atan2` to preserve branch continuity) + hoisted `row_const` | `3.14e-15` / `1.70e-16` | `B-100`: `0.465 ms` (**15.3x**), `B-80`: `1.71 ms` (**8.8x**), `C-100`: `1.05 ms` (**10.2x**), `C-80`: `3.67 ms` (**6.0x**); Greeks: **6.7x–17.5x** | **Yes** | Clean gain beyond quartile spread across all four contracts. |
+| G1 | Compiled AVX2+FMA `native/greeks_kernel.hpp` (`remainder_derivatives`): single fixing pass builds degree-10 Taylor polynomials `c[0..10]` (giving `excess`, `first = A - A'/s`, `second = A - 2A'/s + A''/s^2`, edge term) and `mv[0..10]`, `r <= 0.20`, Newton tol `1e-7` | mean rel `<= 2.8e-14` vs NumPy on all 4 rows | 4096 paths: `gbm12` `11.36 -> 0.746 ms` (**15.2x**), `gbm52` `80.56 -> 2.40 ms` (**33.6x**), `B` `9.97 -> 0.736 ms` (**13.5x**), `C` `9.98 -> 0.729 ms` (**13.7x**) | **Yes** | Caught two bugs during development: (1) Newton tol `1e-4` left `1e-10` linear error on Greeks (`1e-7` fixed it); (2) shifted `prev0/prev1` powers for `k >= 3` when `scale_loading != 0`, caught by `test_split_greeks.py`. |
+| V1 | Pre-allocated in-place `exact` variance loop (`native.heston_block`) preserving exact `rng` draw order | `< 1e-14` vs `return_moments` | 4096-path Heston block with compiled remainder: `B-100` `6.84 -> 5.44 ms` (**1.26x**, 2.14x vs NumPy), `C-80` `6.23 -> 4.83 ms` (**1.29x**, 2.33x vs NumPy) | **Yes** | Removes ~1.4 ms/block of Python list/copy overhead while keeping `1e-14` pathwise parity with `backend="numpy"`. |
+| V2 | Compiled `qe_moments` inside `heston_block` (same RNG order as NumPy `qe`) | `< 1e-12` vs NumPy `qe` | 4096-path block: `B-100` `2.04 ms` (**5.71x** vs `exact` NumPy, **2.67x** vs `exact_fast`), `C-80` `2.10 ms` (**5.35x** vs `exact` NumPy) | **Yes** | At 1 step/month `qe` bias is `< 1e-5` on `B-100`, `B-80`, `C-100` (`results/split-v1`). |
+| N1 | Reusing contiguous `out=` buffer in `rng.standard_normal` on full blocks | bitwise identical | 4096 paths: 12f `0.397 -> 0.396 ms` (1.00x), 52f `1.966 -> 1.701 ms` (**1.16x**) | **Yes** (full blocks) | Native AVX2 Philox+Box-Muller normals are 3.06x (12f) to 3.49x (52f) faster (`0.130 ms`, `0.563 ms`), not swapped into `backend="native"` because Stage 4 requires `1e-10` pathwise parity with `backend="numpy"` for the same seed. |
+
+## Stage 4 & Stage 5: Public wiring and whole-price gain
+
+Added `backend="auto"` (`"numpy"` and `"native"` force one) to `conditioning.heston_known_part`,
+`conditioning.smoothed_remainder`, `conditioning.price_heston_asian`, `split_greeks.remainder_derivatives`,
+`split_greeks.price_with_greeks`, `smooth_qmc.gbm_remainder`, `smooth_qmc.heston_remainder` and
+`smooth_qmc.price_asian_smooth_rqmc` (`conditioning.py` diff: +20/-7 lines). All 208 unit tests pass, including
+`1e-10` parity tests and mocked no-compiler fallback tests. `native/check_isa.py` passes with 1 external symbol in
+`kernel_avx2.obj`.
+
+Whole-price gain of pass 3 (`results/native-kernel-v3/benchmark.json`, 15 interleaved repeats per cell, 60 cells,
+max parity diff `1.07e-14`):
+- **All 60 cells**: geometric mean **5.85x** wall (**5.92x** CPU), range **2.01x to 14.96x**.
+- **Prices (GBM + Heston `exact`, 18 cells)**: geometric mean **4.42x** wall (**4.40x** CPU).
+- **Prices (GBM + Heston `qe`, 18 cells)**: geometric mean **6.81x** wall (**7.02x** CPU).
+- **Greeks (GBM + Heston `exact`, 18 cells)**: geometric mean **5.95x** wall (**6.14x** CPU); with `qe`: **7.60x** wall (**7.47x** CPU).
+
+Gain is far above the 3% series stop threshold. Remaining costs for any future pass: (1) compiled C++ noncentral
+chi-square sampler for `scheme="exact"` (would need a separate RNG stream or opt-in flag if not tied to NumPy's
+draw sequence), (2) compiled Philox normals in an opt-in native-stream smooth pricer (3.1x–3.5x faster normals on
+GBM), and (3) AVX2 4-frequency complex Riccati in `heston_known.hpp` for deep-OTM Heston Greeks (`C-80` Greeks
+currently spends 23 ms in 5 Fourier integrals).
