@@ -92,7 +92,8 @@ def averages(spot, means, sds, normals):
 class Problem:
     """One case at some or all of its strikes. Known means are computed when first used."""
 
-    def __init__(self, case, strikes=None):
+    def __init__(self, case, strikes=None, *, backend="auto"):
+        self.backend = backend
         self.case, self.heston = case, case in HESTON
         if self.heston:
             self.model, self.times, every = HESTON[case][:3]
@@ -114,7 +115,9 @@ class Problem:
 
     @cached_property
     def known(self):
-        return [(heston_known_part if self.heston else gbm_known_part)(self.model, c) for c in self.contracts]
+        if self.heston:
+            return [heston_known_part(self.model, c, backend=self.backend) for c in self.contracts]
+        return [gbm_known_part(self.model, c) for c in self.contracts]
 
     @cached_property
     def geometric(self):
@@ -136,7 +139,8 @@ class Problem:
         return draw(self.model, self.times, n, rng, steps, scheme)
 
     def smooth(self, means, sds, normals, k):
-        return self.known[k]+self.discount*smoothed_remainder(self.model.spot, self.strikes[k], means, sds, normals)
+        return self.known[k]+self.discount*smoothed_remainder(
+            self.model.spot, self.strikes[k], means, sds, normals, backend=self.backend)
 
     def averages(self, means, sds, normals):
         return averages(self.model.spot, means, sds, normals)
@@ -152,12 +156,15 @@ class Problem:
     def payoff(self, a, k):
         return self.discount*np.maximum(self.strikes[k]-a, 0)
 
-    def coefficients(self, rng=None, blocks=None):
-        """Frozen least-squares coefficients from the pilot stream, (strikes, 2, 3)."""
+    def pilot_averages(self, rng=None, blocks=None):
         rng = rng or self.rng("pilot")
         draws = [self.averages(*(x[0] for x in d[:2]), d[2])
                  for d in (self.draw(BLOCK, rng) for _ in range(blocks or PILOT_BLOCKS[self.case]))]
-        a, g = (np.concatenate(x) for x in zip(*draws))
+        return tuple(np.concatenate(x) for x in zip(*draws))
+
+    def coefficients(self, rng=None, blocks=None):
+        """Frozen least-squares coefficients from the pilot stream, (strikes, 2, 3)."""
+        a, g = self.pilot_averages(rng, blocks)
         fitted = np.zeros((len(self.strikes), 2, 3))
         for k in range(len(self.strikes)):
             for i, columns in enumerate(([0], [0, 1, 2])):

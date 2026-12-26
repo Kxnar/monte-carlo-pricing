@@ -108,6 +108,8 @@ def frontier(folder):
         rows = summarise(load(folder/f"frontier-{name}.json"))
         for method in shown:
             part = [r for r in rows if r["method"] == method]
+            if not part:  # All settings may have failed the recursion diagnostics.
+                continue
             colour, marker, _ = LINES[method]
             if part[0]["rmse"] < 2e-9:                                   # below the axis from its first setting
                 axis.plot(part[0]["seconds"], 1e-9, marker=marker, color=colour, ms=7, clip_on=False, zorder=5)

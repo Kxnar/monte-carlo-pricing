@@ -8,7 +8,7 @@ Each run priced an arithmetic Asian put on a spot of 100. The times include the 
 
 ## Seconds to a given error
 
-Each entry is the median wall time at the first tested budget whose root mean square error (RMSE) met the target. A dash means no tested budget qualified. There is no interpolation between budgets. Near the cutoff, sampling noise can change which budget qualifies. The figure shows bootstrap intervals.
+Each entry is the median wall time at the first tested budget whose root mean square error (RMSE) met the target. A dash means no tested budget qualified. There is no interpolation between budgets. Near the cutoff, sampling noise can change which budget qualifies. The figure shows bootstrap intervals. The control and both split variants use exact variance draws at the fixing dates under Heston. The Sobol’ variant uses a quadratic-exponential approximation instead.
 
 The simulations used 1,024, 4,096, 16,384 and 65,536 evaluation paths. The recursion used five increasingly fine grids. The two Black-Scholes contracts have 12 monthly fixings or 52 fixings over two years at 45% volatility. B and C are [one-year Heston cases](../heston-reference-v1/FINDINGS.md), with the strike after the hyphen.
 
@@ -39,11 +39,15 @@ The simulations used 1,024, 4,096, 16,384 and 65,536 evaluation paths. The recur
 | C-80 | 1e-04 | — | — | — | — | — | — | 4.28 |
 | C-80 | 1e-05 | — | — | — | — | — | — | 4.28 |
 
+At the finest Black-Scholes settings the recursion repeats the reference calculation. Zero difference there only confirms agreement. The smallest Heston differences are comparable to the changes seen when refining the reference grid.
+
 ## Why the extrapolation failed
 
 An earlier table extrapolated the textbook times from at most 65,536 paths. It treated the whole RMSE as proportional to the inverse square root of the path count. This would shrink a fixed time-stepping bias along with the sampling noise. In fact, mean square error equals sampling variance plus squared bias.
 
 In C-100 the projection called for 40,632,049 paths to reach 0.0001. A check at that budget gave 3.28328016 against 3.28408619, an error of −0.000806 or −9.4 reported standard errors. The variance at monthly dates is sampled exactly, but the integrated variance between dates is approximated by the trapezoidal rule. The simulated geometric put therefore has a different mean from the continuous-time control. More paths do not remove that difference.
+
+For a fixed pilot slope β, the residual bias equals the monthly arithmetic put error minus β times the monthly geometric put error. The two errors in C-100 were approximately −0.011632 and −0.011789 when the monthly transition was integrated numerically. Across the 128 recorded pilot seeds, β ranged from 0.9161 to 0.9278. The resulting bias ranged from −0.000832 to −0.000693, already larger than the target in every case.
 
 To repeat this single diagnostic with the recorded seed scheme, run from the repository root. It is separate from the timing grid.
 
@@ -53,7 +57,7 @@ python -c "import sys; sys.path.insert(0, 'benchmarks'); from frontier import es
 
 ## Reading the comparison
 
-- **Setup matters.** The control fits its coefficient on 16,384 pilot paths. The recorded implementation also constructs the two extra controls and fits the three-control regression, even when only the geometric control is used. Its times describe that implementation. The split has coefficient one and needs no pilot.
+- **Setup matters.** The control fits its coefficient on 16,384 pilot paths. The recorded implementation also constructs the two extra controls and fits the three-control regression, even when only the geometric control is used. Its times describe that implementation. New runs fit and evaluate only the requested controls. The recorded times have been left unchanged. The split has coefficient one and needs no pilot.
 - **The best method varies.** At 0.0001 the recursion took 14 ms for the 52-date Black-Scholes put. The smoothed split missed the target there. For Heston B at strike 80, the Sobol’ split reached it in 80 ms and the random split with smoothing in 178 ms.
 - **Bias also affects the split.** Under Heston only the small remainder is simulated in steps. For C-100 the Sobol’ estimate at 65,536 paths still has a mean error of −6.8e-6 with a standard error of 1.0e-6. See the [bias study](../split-v1/FINDINGS.md).
 
@@ -69,7 +73,7 @@ Rebuild the table from the checked-in JSON without rerunning the simulations.
 python benchmarks/frontier.py targets --output results/frontier-v1
 ```
 
-To repeat the experiment, use a fresh output folder, NumPy without the optional extension and one BLAS thread. The figure also needs Matplotlib.
+For a fresh run use a new output folder and one BLAS thread. The script selects NumPy explicitly and records coarse recursion settings refused by the current reference checks in `refusals`. The figure also needs Matplotlib.
 
 ```sh
 python benchmarks/frontier.py run --output local-results/frontier

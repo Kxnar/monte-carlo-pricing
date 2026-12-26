@@ -14,7 +14,8 @@ Methods as in split_study.py. ``rqmc`` is smooth on Sobol' points
 (mcpricing.smooth_qmc): 8 scrambled point sets that share the budget, and under Heston
 the qe scheme in place of exact variances. ``recursion`` is the deterministic calculation at a
 ladder of settings, each finer than the last; its error is measured against the
-recorded reference, whose own accuracy is between 3e-12 and 3e-8.
+recorded reference. Differences smaller than its grid sensitivity measure
+agreement only. Refused settings are recorded separately.
 
 All methods run in NumPy on one thread. Heston uses one variance step per month; the
 time-stepping bias this leaves is part of the measured error.
@@ -57,15 +58,26 @@ def estimate(name, method, budget, run):
     if method == "rqmc":
         problem = Problem(case, (strike,))
         start = perf_counter()
-        result = price_asian_smooth_rqmc(problem.model, problem.contracts[0], budget//POINT_SETS, POINT_SETS, seed)
+        result = price_asian_smooth_rqmc(problem.model, problem.contracts[0], budget//POINT_SETS, POINT_SETS, seed,
+                                         backend="numpy")
         return result.price, result.standard_error, None, perf_counter()-start
     rng = np.random.default_rng(seed)
     pilot = np.random.default_rng(stable_seed(ROOT_SEED, name, method, budget, run, "pilot"))
     start = perf_counter()
-    problem = Problem(case, (strike,))
-    beta = None
+    problem = Problem(case, (strike,), backend="numpy")
     if method in ("geometric", "three"):
-        beta = problem.coefficients(pilot, PILOT_BLOCKS)[0, ("geometric", "three").index(method)]
+        # Charge each estimator only for the controls it actually uses.
+        a, g = problem.pilot_averages(pilot, PILOT_BLOCKS)
+        y = problem.payoff(a, 0)
+        if method == "geometric":
+            known = problem.geometric[0]
+            x = problem.payoff(g, 0)
+            x -= x.mean()
+            norm = x @ x
+            beta = (x @ (y-y.mean()))/norm if norm else 0.0
+        else:
+            design = np.column_stack((np.ones(len(a)), problem.controls(a, g, 0)))
+            beta = np.linalg.lstsq(design, y, rcond=None)[0][1:]
     elif method in ("split", "smooth"):
         problem.known
     ready = perf_counter()
@@ -78,7 +90,9 @@ def estimate(name, method, budget, run):
         else:
             a, g = problem.averages(means[0], sds[0], normals)
             values = problem.split(a, g, 0) if method == "split" else problem.payoff(a, 0)
-            if beta is not None:
+            if method == "geometric":
+                values = values-beta*(problem.payoff(g, 0)-known)
+            elif method == "three":
                 values = values-problem.controls(a, g, 0) @ beta
         if first == 0:
             centre = values.mean()                                       # keeps the squares small
@@ -111,18 +125,26 @@ def run(name, folder):
     jobs += [("recursion", i, r) for i in range(len(ladder)) for r in range(RECURSION_RUNS)]
     order = np.random.default_rng(stable_seed(ROOT_SEED, name, "order")).permutation(len(jobs))
     estimate(name, "smooth", BUDGETS[0], -1)                             # warm up, discarded
-    rows, start = [], perf_counter()
+    rows, refusals, start = [], [], perf_counter()
     for i in order:
         method, budget, r = jobs[i]
         cpu = process_time()
-        values = recursion(name, ladder[budget]) if method == "recursion" else estimate(name, method, budget, r)
+        if method == "recursion":
+            try:
+                values = recursion(name, ladder[budget])
+            except ArithmeticError as error:
+                # Coarse grids can fail the probability or forward checks.
+                refusals.append(dict(setting=budget, run=r, reason=str(error)))
+                continue
+        else:
+            values = estimate(name, method, budget, r)
         rows.append((method, budget, r, *values, process_time()-cpu))
     write_json(path, dict(problem=name, reference=reference, ladder=ladder, budgets=BUDGETS,
                           columns=("method", "budget", "run", "price", "standard_error", "setup_seconds", "seconds",
                                    "cpu_seconds"),
-                          rows=rows, wall_seconds=perf_counter()-start, root_seed=ROOT_SEED,
+                          rows=rows, refusals=refusals, wall_seconds=perf_counter()-start, root_seed=ROOT_SEED,
                           command=recorded_command(), environment=environment_metadata()))
-    print(f"{name} {perf_counter()-start:.0f}s", flush=True)
+    print(f"{name} {perf_counter()-start:.0f}s, {len(refusals)} recursion refusals", flush=True)
 
 
 def summarise(record):
