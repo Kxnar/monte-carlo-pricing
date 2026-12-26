@@ -1,77 +1,72 @@
-"""Seconds per path for the methods of heston_study.py, measured under the machine lock.
+"""Seconds per path for the methods of heston_study.py.
 
-    python benchmarks/heston_timing.py --cases A B C D --output DIR
+    python benchmarks/heston_timing.py --cases A B C D --output results/heston-mlmc-v1
 
-For every scheme and level, a block of paths is timed for the single grid and for the
-coupled pair, payoff and all three controls included, one strike. Rounds visit all
-combinations in turn, so a slow spell of the machine hits them alike. The time of a
-plan is then sum N_l * (seconds per path on level l); ``whole_runs`` checks that
-against complete runs of a few plans. One thread; pilots are not included.
+For every scheme and level, blocks of paths are timed for the single grid and for the
+coupled pair, payoff and all three controls included, one strike. The time of a plan
+is then sum N_l * (seconds per path on level l); ``whole_runs`` checks that against
+complete runs of a few plans. Rounds visit all combinations in turn, so a slow spell
+of the machine hits them alike.
+
+Wall-clock seconds are given as quartiles over the rounds. CPU seconds count only time
+on a core, but the clock ticks at 1/64 s, so they are a mean over all rounds, and work
+is repeated until a round lasts at least MINIMUM seconds. One thread. The timings are
+only valid on a quiet machine; the caller has to arrange that.
 """
 import argparse
+import math
 import os
 from pathlib import Path
 import sys
-from time import perf_counter, sleep, time
+from time import perf_counter, process_time
 import numpy as np
 
 from heston_study import LEVELS, METHODS, SCHEMES, Problem, configurations, seed
 from mcpricing.mlmc import run_plan
 from mcpricing.workbench_common import environment_metadata, write_json
 
-LOCK = Path.home()/".cache"/"mcpricing"/"bench.lock"
-BLOCK, ROUNDS = 4096, 7
+BLOCK, ROUNDS, MINIMUM = 4096, 7, 0.1
 WHOLE = [("euler-none", .02), ("euler-all", .002), ("qe-put", .002), ("qe-all", .001), ("exact-all", .001)]
 
 
-class MachineLock:
-    """A directory that only one benchmark can create; waits up to two hours."""
-    def __enter__(self):
-        give_up = time()+7200
-        while True:
-            try:
-                LOCK.mkdir()
-                return self
-            except FileExistsError:
-                if time() > give_up:
-                    raise TimeoutError(f"{LOCK} is still held.") from None
-                sleep(5)
-
-    def __exit__(self, *error):
-        LOCK.rmdir()
-
-
-def quartiles(samples):
-    return np.percentile(samples, [25, 50, 75])
+def time_in_turn(tasks):
+    """Task name -> quartiles of wall seconds and mean CPU seconds, each for one call."""
+    repeats, wall, cpu = {}, {name: [] for name in tasks}, dict.fromkeys(tasks, 0.0)
+    for name, task in tasks.items():
+        task()                                             # warm up
+        start = perf_counter()
+        task()
+        repeats[name] = max(1, math.ceil(MINIMUM/(perf_counter()-start)))
+    for _ in range(ROUNDS):
+        for name, task in tasks.items():
+            start, cpu_start = perf_counter(), process_time()
+            for _ in range(repeats[name]):
+                task()
+            wall[name].append((perf_counter()-start)/repeats[name])
+            cpu[name] += (process_time()-cpu_start)/(repeats[name]*ROUNDS)
+    return {name: dict(seconds=np.percentile(wall[name], [25, 50, 75]), cpu_seconds=cpu[name],
+                       calls=repeats[name]*ROUNDS) for name in tasks}
 
 
 def measure(case, folder):
     problem, all_rows = configurations(case, folder)
     strike = problem.strikes[len(problem.strikes)//2]
-    combinations = [(s, coupled, l) for s in SCHEMES for coupled in (False, True)
-                    for l in range(1 if coupled else 0, LEVELS)]
-    samplers = {(s, c): problem.sampler(s, np.array([strike]), np.ones((1, 1, 3)), c)
-                for s in SCHEMES for c in (False, True)}
-    rng, blocks = seed("timing", case), {c: [] for c in combinations}
-    with MachineLock():
-        for _ in range(ROUNDS+1):                          # the first round only warms up
-            for scheme, coupled, level in combinations:
-                start = perf_counter()
-                samplers[scheme, coupled](level, BLOCK, rng)
-                blocks[scheme, coupled, level].append((perf_counter()-start)/BLOCK)
-    per_path = [dict(scheme=s, coupled=c, level=l, seconds=quartiles(v[1:])) for (s, c, l), v in blocks.items()]
-
-    rows = [r for r in all_rows if r["strike"] == strike and (r["method"], r["target"]) in WHOLE]
-    seconds = {(r["method"], r["target"]): [] for r in rows}
-    with MachineLock():
-        for repeat in range(ROUNDS):
-            for r in rows:
-                scheme, _, single = METHODS[r["method"]]
-                sampler = problem.sampler(scheme, np.array([strike]), r["coefficients"], not single)
-                start = perf_counter()
-                run_plan(sampler, r["plan"], problem.costs(scheme, not single), seed("whole", case, repeat))
-                seconds[r["method"], r["target"]].append(perf_counter()-start)
-    whole = [dict(method=m, target=t, strike=float(strike), seconds=quartiles(v)) for (m, t), v in seconds.items()]
+    rng, blocks, plans = seed("timing", case), {}, {}
+    for scheme in SCHEMES:
+        for coupled in (False, True):
+            sampler = problem.sampler(scheme, np.array([strike]), np.ones((1, 1, 3)), coupled)
+            for level in range(1 if coupled else 0, LEVELS):
+                blocks[scheme, coupled, level] = lambda s=sampler, l=level: s(l, BLOCK, rng)
+    for r in all_rows:
+        if r["strike"] == strike and (r["method"], r["target"]) in WHOLE:
+            scheme, _, single = METHODS[r["method"]]
+            sampler = problem.sampler(scheme, np.array([strike]), r["coefficients"], not single)
+            costs = problem.costs(scheme, not single)
+            plans[r["method"], r["target"]] = lambda s=sampler, p=r["plan"], c=costs: run_plan(s, p, c, rng)
+    per_path = [dict(scheme=s, coupled=c, level=l, seconds=t["seconds"]/BLOCK, cpu_seconds=t["cpu_seconds"]/BLOCK,
+                     calls=t["calls"]) for (s, c, l), t in time_in_turn(blocks).items()]
+    whole = [dict(method=m, target=target, strike=float(strike), **t)
+             for (m, target), t in time_in_turn(plans).items()]
     return dict(per_path=per_path, whole_runs=whole)
 
 
