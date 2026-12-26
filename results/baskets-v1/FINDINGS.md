@@ -42,13 +42,13 @@ If one asset falls when the average rises, the remainder lives on two intervals.
 
 ## Checks
 
-Deterministic prices exist for 192 of 264 puts. The smoothed split is beyond 1.96 standard errors in 9, at most 2.94. That largest group is three strikes on shared paths; two new seeds, not stored, gave both signs. For the 36 puts with uneven assets or spots, QuantLib's Choi engine agrees within three standard errors or 1e-6 each. At a coarser setting it had been off by 0.0015.
+Deterministic prices exist for 192 of 264 puts. The smoothed split is beyond 1.96 standard errors in 9, at most 2.94. Two new seeds for that case, not stored, gave both signs. For the 36 puts with uneven assets or spots, QuantLib's Choi engine agrees within three standard errors or 1e-6 each.
 
 **Not done:** no deterministic check of the 18 Asian baskets, only agreement between estimators; no timing for uneven baskets.
 
 ## How it was run
 
-2^20 paths per case, 64 jackknife groups, grid fixed first, one thread, 26 December 2026. Other programs loaded the CPU by 41% before the timing run.
+2^20 paths per case, grid fixed first, one thread. Other programs loaded the CPU by 41% before the timing run.
 
 ```sh
 python benchmarks/basket_study.py gains --output results/baskets-v1
