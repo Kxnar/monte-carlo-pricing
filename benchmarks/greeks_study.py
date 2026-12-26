@@ -121,23 +121,23 @@ def variance(name, stage="variance"):
     return dict(greeks=GREEKS, methods=METHODS, paths=GROUPS*blocks*BLOCK, rows=rows)
 
 
-def references(model, contract, case):
-    """The four numbers without simulation, and how far they move when the step of vega's difference is halved."""
+def references(model, contracts, case):
+    """Per strike: the four numbers without simulation, and the change when the step of vega's difference is halved."""
     if case in GBM_CASES:
-        r = asian_put_reference(model, contract)
-        return [r.price, r.delta, r.gamma, r.vega*model.volatility], None
+        r = asian_put_reference(model, contracts[0])
+        return [([r.price, r.delta, r.gamma, r.vega*model.volatility], None)]
+    from heston_reference import CASES as RECORDED                      # the settings of results/heston-reference-v1
     from mcpricing.heston_asian_reference import heston_asian_put_references
-    run = lambda m: heston_asian_put_references(m, contract.fixing_times, (contract.strike,))
-    r, p = run(model), {j: run(scaled(model, math.exp(.01*j))).prices[0] for j in (-4, -2, -1, 1, 2, 4)}
+    run = lambda m: heston_asian_put_references(m, contracts[0].fixing_times, [c.strike for c in contracts], **RECORDED[case][3])
+    r, p = run(model), {j: np.array(run(scaled(model, math.exp(.01*j))).prices) for j in (-4, -2, -1, 1, 2, 4)}
     fine, coarse = ((8*(p[j]-p[-j])-(p[2*j]-p[-2*j]))/(12*.01*j) for j in (1, 2))
-    return [r.prices[0], r.deltas[0], r.gammas[0], fine], abs(fine-coarse)
+    return [(list(row[:4]), abs(row[3]-row[4])) for row in zip(r.prices, r.deltas, r.gammas, fine, coarse)]
 
 
 def accuracy(name):
-    rows = []
-    for i, (label, model, contract) in enumerate(problems("accuracy", name)):
-        n = BLOCK*GROUPS*BLOCKS_PER_GROUP[name]
-        reference, moved = references(model, contract, name)
+    rows, n, cases = [], BLOCK*GROUPS*BLOCKS_PER_GROUP[name], problems("accuracy", name)
+    exact = references(cases[0][1], [contract for _, _, contract in cases], name)
+    for i, ((label, model, contract), (reference, moved)) in enumerate(zip(cases, exact)):
         for steps in (1,) if name in GBM_CASES else (1, 4):
             seed = stable_seed(ROOT_SEED, "accuracy", name, i, *([steps] if steps > 1 else []))
             estimate = price_with_greeks(model, contract, n_paths=n, seed=seed, steps=steps)
@@ -151,7 +151,7 @@ def accuracy(name):
 
 def repeat(name, samples=400, n=2**14):
     _, model, contract = problems("repeat", name)[0]
-    reference, _ = references(model, contract, name)
+    [(reference, _)] = references(model, [contract], name)
     z = []
     for i in range(samples):
         e = price_with_greeks(model, contract, n_paths=n, seed=stable_seed(ROOT_SEED, "repeat", name, i))

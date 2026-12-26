@@ -193,7 +193,8 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
     if not max(mass_error, forward_error) < TOLERANCE:
         raise ArithmeticError(
             f"The recursion misses the total probability by {mass_error:.1e} and the forward by "
-            f"{forward_error:.1e}. Raise variance_nodes and frequency, or space the fixings out.")
+            f"{forward_error:.1e}. Raise half_range (long maturities), variance_max (positive correlation), "
+            "variance_nodes and frequency, or space the fixings out.")
     discount = math.exp(-model.rate*times[-1])
     value, first, second = discount*np.array([strikes-capped[0], -capped[1], -capped[2]])
     return HestonAsianReference(
