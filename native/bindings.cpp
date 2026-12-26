@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "heston_known.hpp"
 #include "parallel.hpp"
 #include "philox.hpp"
 
@@ -178,6 +179,23 @@ Array inv_norm_cdf(const Array& u, const std::string& backend) {
     return z;
 }
 
+Array heston_known(double spot, double rate, double dividend, double v0, double kappa, double theta, double xi,
+                   double rho, const std::vector<double>& fixing_times, double maturity,
+                   const std::vector<double>& strikes, double tolerance, bool derivatives) {
+    const HestonParams params{spot, rate, dividend, v0, kappa, theta, xi, rho};
+    std::vector<double> values;
+    try {
+        py::gil_scoped_release release;
+        values = heston_known_parts(params, fixing_times, maturity, strikes, tolerance, derivatives);
+    } catch (const std::domain_error& error) {
+        PyErr_SetString(PyExc_ArithmeticError, error.what());
+        throw py::error_already_set();
+    }
+    Array out(static_cast<py::ssize_t>(values.size()));
+    std::copy(values.begin(), values.end(), out.mutable_data());
+    return out;
+}
+
 // For the tests of parallel_for: which tasks ran, if task `failing` throws and the system
 // refuses every thread after the first `allowed`.
 std::vector<int> parallel_tasks(int tasks, int threads, int failing, int allowed) {
@@ -222,6 +240,9 @@ PYBIND11_MODULE(_native, m) {
           arg("tolerance"), arg("threads") = 1, arg("backend") = "auto", arg("series") = true);
     m.def("qe_moments", &qe_moments_of, arg("rate"), arg("dividend"), arg("v0"), arg("kappa"), arg("theta"), arg("xi"),
           arg("rho"), arg("gaps"), arg("normals"), arg("threads") = 1, arg("backend") = "auto");
+    m.def("heston_known_parts", &heston_known, arg("spot"), arg("rate"), arg("dividend"), arg("v0"), arg("kappa"),
+          arg("theta"), arg("xi"), arg("rho"), arg("fixing_times"), arg("maturity"), arg("strikes"),
+          arg("tolerance") = 1e-9, arg("derivatives") = false);
     m.def("philox4x32_10", [](uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t k0, uint32_t k1) {
         const PhiloxBlock r = philox4x32_10({{c0, c1, c2, c3}}, k0, k1);
         return py::make_tuple(r.c[0], r.c[1], r.c[2], r.c[3]);

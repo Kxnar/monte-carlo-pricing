@@ -11,11 +11,12 @@ import numpy as np
 
 from mcpricing import native
 from mcpricing.asian import ControlFit, fit_control as py_fit_control, geometric_put, price_asian as py_price_asian
-from mcpricing.conditioning import NODES, WEIGHTS, smoothed_remainder as numpy_remainder
+from mcpricing.conditioning import NODES, WEIGHTS, heston_known_part as numpy_heston_known, smoothed_remainder as numpy_remainder
 from mcpricing.gbm import AsianPut, GBM, path_summaries
 from mcpricing.heston import Heston
 from mcpricing.heston_paths import return_moments
 from mcpricing.smooth_qmc import heston_remainder
+from mcpricing.split_greeks import _heston_known as numpy_heston_known_greeks
 
 
 def backends():
@@ -593,6 +594,52 @@ class QuadraticExponentialTests(unittest.TestCase):
                                            model.rho, [20.0], good[:1], backend=backend)
         with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
             native.qe_moments(self.MODELS[0], self.TIMES, good)
+
+
+@unittest.skipUnless(native.available(), "optional native extension mcpricing._native is not built")
+class HestonKnownPartTests(unittest.TestCase):
+    CASES = (
+        ("B-100", Heston(rate=0.0, v0=0.0175, kappa=1.5768, theta=0.0398, xi=0.5751, rho=-0.5711),
+         AsianPut(100.0, tuple((i + 1) / 12 for i in range(12)), 1.0), 3.3676096268252745),
+        ("B-80", Heston(rate=0.0, v0=0.0175, kappa=1.5768, theta=0.0398, xi=0.5751, rho=-0.5711),
+         AsianPut(80.0, tuple((i + 1) / 12 for i in range(12)), 1.0), 0.22136363777258054),
+        ("C-100", Heston(rate=0.0, v0=0.04, kappa=0.5, theta=0.04, xi=1.0, rho=-0.9),
+         AsianPut(100.0, tuple((i + 1) / 12 for i in range(12)), 1.0), 3.2834861130265096),
+        ("C-80", Heston(rate=0.0, v0=0.04, kappa=0.5, theta=0.04, xi=1.0, rho=-0.9),
+         AsianPut(80.0, tuple((i + 1) / 12 for i in range(12)), 1.0), 0.7894279524181684),
+        ("pos-rho", Heston(rate=0.04, dividend=0.01, v0=0.05, kappa=2.5, theta=0.04, xi=0.4, rho=0.65),
+         AsianPut(100.0, tuple((i + 1) / 6 for i in range(6)), 1.0), 4.369042288807933),
+        ("irregular", Heston(spot=85.0, rate=0.05, dividend=0.02, v0=0.06, kappa=1.2, theta=0.04, xi=0.6, rho=-0.75),
+         AsianPut(90.0, (0.05, 0.17, 0.41, 0.88, 1.33, 2.0), 2.0), 5.414815293648621),
+    )
+
+    def test_matches_python_and_40_digit_reference(self):
+        for name, model, contract, ref in self.CASES:
+            with self.subTest(case=name):
+                got = native.heston_known_part(model, contract)
+                py_val = numpy_heston_known(model, contract)
+                self.assertAlmostEqual(got, ref, delta=1e-13 * model.spot)
+                self.assertAlmostEqual(got, py_val, delta=1e-13 * model.spot)
+                derivs = native.heston_known_derivatives(model, contract)
+                py_greeks = numpy_heston_known_greeks(model, contract)
+                np.testing.assert_allclose(derivs, py_greeks[:3], rtol=0.0, atol=1e-11 * model.spot)
+
+    def test_multi_strike_matches_single(self):
+        model = self.CASES[0][1]
+        times = self.CASES[0][2].fixing_times
+        strikes = (80.0, 100.0, 120.0)
+        got = native.heston_known_parts(model, times, strikes)
+        expected = [numpy_heston_known(model, AsianPut(k, times, times[-1])) for k in strikes]
+        np.testing.assert_allclose(got, expected, rtol=0.0, atol=1e-13 * model.spot)
+
+    def test_infinite_moment_raises_arithmetic_error(self):
+        # High vol-of-vol over long maturity with positive rho blows up the c = -0.5 moment.
+        model = Heston(v0=0.5, kappa=0.2, theta=0.5, xi=3.0, rho=0.8)
+        contract = AsianPut(100.0, (5.0, 10.0), 10.0)
+        with self.assertRaises(ArithmeticError):
+            native.heston_known_part(model, contract)
+        with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
+            native.heston_known_part(self.CASES[0][1], self.CASES[0][2])
 
 
 def decimal_remainder(spot, strike, means, sds, normals):

@@ -229,3 +229,40 @@ def qe_moments(model: Heston, fixing_times, normals, *, threads: int = 1) -> tup
         model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
         np.diff(validate_times(fixing_times), prepend=0.0), normals, _validate_int(threads, "Threads", 1, 1024),
     )
+
+
+def heston_known_part(model: Heston, contract: AsianPut, *, tolerance: float = 1e-9) -> float:
+    """Compiled conditioning.heston_known_part using the same Riccati recursion and sinh quadrature."""
+    ext = _require_native()
+    out = ext.heston_known_parts(
+        model.spot, model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+        list(contract.fixing_times), contract.maturity, [contract.strike], tolerance, False,
+    )
+    return float(out[0])
+
+
+def heston_known_parts(model: Heston, fixing_times, strikes, *, maturity: float | None = None,
+                       tolerance: float = 1e-9) -> np.ndarray:
+    """Compiled heston_known_part for multiple strikes sharing one frequency evaluation."""
+    ext = _require_native()
+    times = validate_times(fixing_times)
+    mat = float(times[-1]) if maturity is None else float(maturity)
+    return np.asarray(
+        ext.heston_known_parts(
+            model.spot, model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+            list(times), mat, [float(k) for k in strikes], tolerance, False,
+        ),
+        dtype=np.float64,
+    )
+
+
+def heston_known_derivatives(model: Heston, contract: AsianPut, *, tolerance: float = 1e-9) -> np.ndarray:
+    """Compiled (value, d/d(log S0), d2/d(log S0)^2) of the Heston known part in one Fourier integral."""
+    ext = _require_native()
+    return np.asarray(
+        ext.heston_known_parts(
+            model.spot, model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+            list(contract.fixing_times), contract.maturity, [contract.strike], tolerance, True,
+        ),
+        dtype=np.float64,
+    )
