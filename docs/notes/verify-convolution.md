@@ -127,3 +127,16 @@ Measured with `mcpricing.convolution._solve` on `workbench.asian_cases()` (with 
 **Takeaway:**
 - On normal `asian_cases()` (small $s_k$), `mass_error` tracks $2(m-1)\exp(-2\pi^2\rho^2)$ closely (`9.8e-9` for `monthly`, `7.9e-8` for `stress-52` at $\rho=1.0$), and `dVega` is $\sim 10^2$–$10^3\times$ larger than `dPrice` because the $(z^2-1)/\sigma$ factor multiplies the Fourier transform by $(2\pi\rho)^2/\sigma$. By $\rho=1.5$ all normal cases hit float64 rounding floor ($\sim 10^{-15}$).
 - On `large-s` ($s=1.581$), `mass_error` matches $2\exp(-2\pi^2\rho^2)$ to 4 significant digits (`5.351e-9` at $\rho=1.0$, `8.060e-14` at $\rho=1.25$), while `dPrice` and `dVega` decay only as $\exp(-2\pi^2\rho/s)$ because of the $\pm i\pi$ branch points of $\log(1+e^u)$, needing $\rho \ge 2.5$–$3.0$ to reach rounding floor.
+
+---
+
+## 3. Stage 2: Independent Computation (`benchmarks/verify_references.py`, `results/verify-references-v1/stage2_convolution.json`)
+
+Post-merge with `study/error-vs-time`, `mcpricing/convolution.py` includes the branch-point step cap (`min(sds.min(), 1.0)/points_per_sd`) and includes `gamma` in `refinement`.
+
+We implemented a completely independent pricer from scratch sharing no code or change of variables with `convolution.py`: backward value-function induction in the Večeř (2001) linear ratio state $z_k = (K - A_k)/S_{t_k}$ under the stock numéraire, starting from the exact closed-form Black formula $V_{m-1}(z)$, interpolating $V_k(z)$ with cubic splines on an adaptive $\log z$ grid ($N = 800$), integrating with 64/96-point Gauss–Legendre (and `scipy.integrate.quad` for $m = 2$), and differentiating numerically for delta, gamma, and vega.
+
+Across all **26 prespecified cases** (the 6 `workbench.asian_cases()`, $\sigma \in [0.02, 1.0]$, $T \in [1\text{w}, 5\text{y}]$, $m \in [1, 252]$, uneven gaps `1d+1y`, `1d+2d+1y`, `0.5y+1d+0.5y`, strikes $K \in [40, 200]$, negative rates $r = -0.05$, large dividends $q = 0.15$):
+- **Price agreement:** $8.9\times 10^{-16}$–$1.0\times 10^{-12}$ for $m \le 2$; $9.4\times 10^{-13}$–$1.1\times 10^{-7}$ for $m \in [3, 20]$; $4.2\times 10^{-7}$ for $m = 52$; $1.35\times 10^{-6}$ for $m = 252$ (limited by our cubic-spline interpolation; `convolution.py` own refinement $\le 1.4\times 10^{-13}$ on every case).
+- **Delta, Gamma, Vega agreement:** $|\Delta\text{Delta}| \le 2.4\times 10^{-6}$, $|\Delta\text{Gamma}| \le 1.5\times 10^{-6}$, $|\Delta\text{Vega}| \le 1.25\times 10^{-5}$ across all 26 cases.
+- **Operating limits:** No accuracy defects remain after the `study/error-vs-time` fixes (even at $\sigma = 2.0, T = 5.0$: `N = 373`, `ref = 0.0`, `mass_error = 2.2e-16`). Complexity grows as $O(m (T/\Delta t_{\min}))$ on extreme uneven gaps (`uneven-1d-5y-m6`: `N = 3,871`, 1.9 s; `uneven-1h-1y-m3`: `N = 8,456`, 2.6 s). Passing an unvalidated fixing at $t_1 = 0$ divides by zero (`step = 0`) and raises `OverflowError`.
