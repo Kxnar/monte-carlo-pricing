@@ -174,5 +174,5 @@ of `v3` with these polynomials (under load, minima of 120 repeats).
 | Tiles of 64 paths instead of 16 | 0.934, 0.902, 0.927 | no: not better than 32 at 120 fixings |
 | Tiles of 8 paths | not better than 16 | no |
 
-**An input NumPy cannot do.** With no variance left and log G = log K exactly, NumPy divides 0 by 0 and returns NaN.
-The kernel treats G as known and returns 0.
+**An input NumPy cannot do.** With no variance left and log G = log K exactly, NumPy divides 0 by 0 and
+raises ArithmeticError for the whole array. The kernel treats G as known and returns 0.
