@@ -142,6 +142,30 @@ Array smoothed(double spot, double strike, const Strided& means, const Strided& 
     return out;
 }
 
+Array smoothed_greeks(double spot, double strike, const Strided& means, const Strided& sds, const Strided& normals,
+                      const Strided& scale_means, const Strided& scale_sds, double tolerance, int threads,
+                      const std::string& backend, bool series) {
+    for (const Strided* a : {&means, &sds, &normals, &scale_means, &scale_sds}) {
+        if (a->ndim() != 2 || a->shape(0) != means.shape(0) || a->shape(1) != means.shape(1) || a->shape(0) == 0) {
+            throw std::invalid_argument("All arrays must have the same shape (fixings, paths).");
+        }
+    }
+    const Kernel& kernel = find_kernel(backend);
+    const GreeksInput input{static_cast<size_t>(means.shape(0)), std::log(spot / strike), strike, tolerance, series,
+                            matrix(means), matrix(sds), matrix(normals), matrix(scale_means), matrix(scale_sds)};
+    Array out({py::ssize_t(4), means.shape(1)});
+    double* to = out.mutable_data();
+    const size_t paths = static_cast<size_t>(means.shape(1));
+    try {
+        py::gil_scoped_release release;
+        remainder_derivatives(kernel, input, paths, threads, to);
+    } catch (const std::domain_error& error) {
+        PyErr_SetString(PyExc_ArithmeticError, error.what());
+        throw py::error_already_set();
+    }
+    return out;
+}
+
 py::tuple qe_moments_of(double rate, double dividend, double v0, double kappa, double theta, double xi, double rho,
                         const std::vector<double>& gaps, const Strided& normals, int threads, const std::string& backend) {
     constexpr ptrdiff_t size = sizeof(double);
@@ -238,6 +262,9 @@ PYBIND11_MODULE(_native, m) {
     m.def("inv_norm_cdf", &inv_norm_cdf, arg("u"), arg("backend") = "auto");
     m.def("smoothed_remainder", &smoothed, arg("spot"), arg("strike"), arg("means"), arg("sds"), arg("normals"),
           arg("tolerance"), arg("threads") = 1, arg("backend") = "auto", arg("series") = true);
+    m.def("remainder_derivatives", &smoothed_greeks, arg("spot"), arg("strike"), arg("means"), arg("sds"),
+          arg("normals"), arg("scale_means"), arg("scale_sds"), arg("tolerance") = 1e-7, arg("threads") = 1,
+          arg("backend") = "auto", arg("series") = true);
     m.def("qe_moments", &qe_moments_of, arg("rate"), arg("dividend"), arg("v0"), arg("kappa"), arg("theta"), arg("xi"),
           arg("rho"), arg("gaps"), arg("normals"), arg("threads") = 1, arg("backend") = "auto");
     m.def("heston_known_parts", &heston_known, arg("spot"), arg("rate"), arg("dividend"), arg("v0"), arg("kappa"),

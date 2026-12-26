@@ -51,6 +51,9 @@ Moments pilot(const Kernel&, const Schedule&, const Run&);
 // One value per path. Throws std::domain_error if Newton's method does not converge.
 void smoothed_remainder(const Kernel&, const SmoothInput&, size_t paths, int threads, double* out);
 
+// Four rows of length `paths`. Throws std::domain_error if Newton's method does not converge.
+void remainder_derivatives(const Kernel&, const GreeksInput&, size_t paths, int threads, double* out);
+
 // The constants of the qe scheme for one fixing interval of length `gap`, cut into `steps` steps.
 QeStep qe_step(double rate, double dividend, double kappa, double theta, double xi, double rho, double gap, size_t steps);
 // Arrays of shape (fixings, paths). Throws std::invalid_argument if a step is too long.

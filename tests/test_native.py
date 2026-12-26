@@ -16,7 +16,11 @@ from mcpricing.gbm import AsianPut, GBM, path_summaries
 from mcpricing.heston import Heston
 from mcpricing.heston_paths import return_moments
 from mcpricing.smooth_qmc import heston_remainder
-from mcpricing.split_greeks import _heston_known as numpy_heston_known_greeks
+from mcpricing.split_greeks import (
+    _heston_known as numpy_heston_known_greeks,
+    remainder_derivatives as numpy_remainder_derivatives,
+    scale_moments,
+)
 
 
 def backends():
@@ -640,6 +644,54 @@ class HestonKnownPartTests(unittest.TestCase):
             native.heston_known_part(model, contract)
         with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
             native.heston_known_part(self.CASES[0][1], self.CASES[0][2])
+
+
+@unittest.skipUnless(native.available(), "optional native extension mcpricing._native is not built")
+class RemainderDerivativesTests(unittest.TestCase):
+    MONTHLY = tuple((i + 1) / 12 for i in range(12))
+    ROUGH = Heston(rate=0.0, v0=0.04, kappa=0.5, theta=0.04, xi=1.0, rho=-0.9)
+
+    def test_equals_numpy_across_models_and_dead_paths(self):
+        rng = np.random.default_rng(19)
+        cases = (
+            ("gbm", GBM(spot=100.0, rate=0.03, dividend=0.01, volatility=0.25), self.MONTHLY),
+            ("gbm-wide", GBM(spot=100.0, rate=0.0, dividend=0.0, volatility=2.5), self.MONTHLY),
+            ("heston-rough", self.ROUGH, self.MONTHLY),
+        )
+        for name, model, times in cases:
+            gaps = np.diff(times, prepend=0.0)
+            n = 503
+            if isinstance(model, GBM):
+                shape = (len(gaps), n)
+                means = np.broadcast_to(((model.rate - model.dividend - 0.5 * model.volatility**2) * gaps)[:, None], shape)
+                sds = np.broadcast_to((model.volatility * np.sqrt(gaps))[:, None], shape)
+                normals = rng.standard_normal(shape)
+            else:
+                parts = [(mu[0], sd[0], rng.standard_normal(n))
+                         for mu, sd in return_moments(model, times, (1,), n, rng, "exact")]
+                means, sds, normals = (np.array(x) for x in zip(*parts))
+                sds[:, 5:8] = 0.0
+                means[:, 5:7] = 0.05
+            sm, ss = scale_moments(model, gaps, means, sds)
+            for strike in (80.0, 100.0, 120.0):
+                expected = numpy_remainder_derivatives(model.spot, strike, means, sds, normals, sm, ss)
+                for backend in backends():
+                    with self.subTest(case=name, strike=strike, backend=backend):
+                        got = native._ext.remainder_derivatives(model.spot, strike, means, sds, normals, sm, ss,
+                                                                1e-7, 1, backend, True)
+                        np.testing.assert_allclose(got.mean(axis=1), expected.mean(axis=1), rtol=1e-11, atol=1e-12)
+                        scale = np.maximum(np.abs(expected), np.abs(expected).mean(axis=1, keepdims=True) * 1e-3 + 1e-12)
+                        self.assertLess(float(np.max(np.abs(got - expected) / scale)), 1e-9)
+
+        # Threads and missing extension checks
+        shape = (3, 100)
+        z = rng.standard_normal(shape)
+        a = np.full(shape, 0.01)
+        s = np.full(shape, 0.1)
+        ref = native.remainder_derivatives(100.0, 100.0, a, s, z, a, s, threads=1)
+        self.assertTrue(np.array_equal(native.remainder_derivatives(100.0, 100.0, a, s, z, a, s, threads=3), ref))
+        with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
+            native.remainder_derivatives(100.0, 100.0, a, s, z, a, s)
 
 
 def decimal_remainder(spot, strike, means, sds, normals):

@@ -215,6 +215,26 @@ def smoothed_remainder(
     )
 
 
+def remainder_derivatives(
+    spot: float,
+    strike: float,
+    means,
+    sds,
+    normals,
+    scale_means,
+    scale_sds,
+    *,
+    tolerance: float = 1e-7,
+    threads: int = 1,
+) -> np.ndarray:
+    """Compiled split_greeks.remainder_derivatives: shape (4, paths) for value, d/du, d2/du2, scale."""
+    ext = _require_native()
+    return ext.remainder_derivatives(
+        spot, strike, means, sds, normals, scale_means, scale_sds, tolerance,
+        _validate_int(threads, "Threads", 1, 1024),
+    )
+
+
 def qe_moments(model: Heston, fixing_times, normals, *, threads: int = 1) -> tuple[np.ndarray, np.ndarray]:
     """Compiled qe scheme of heston_paths.return_moments on one time grid, driven by supplied normals.
 
