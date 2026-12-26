@@ -17,7 +17,7 @@ from split_study import environment_metadata, recorded_command, write_json
 from matplotlib.lines import Line2D
 from basket_study import FAMILIES, METHODS, TARGETS, cases
 
-POINTS = (5., 10., 16.)
+POINTS = (10., 20., 26.)
 COLOURS = {"Asian option": "#257de0", "basket": "#f47230", "Asian basket": "#00b894"}
 KINDS = {"asian": ("Asian option", "o"), "asian-basket": ("Asian basket", "^"), "equal-2": ("basket", "s"), "equal-5": ("basket", "D"),
          "equal-30": ("basket", "h"), "uneven": ("basket", "v"), "hedged": ("basket", "X"), "spots": ("basket", "P"), "levelled": ("basket", "p")}
@@ -80,7 +80,7 @@ def report(folder):
     for f, rows in data.items():
         for r, sd in zip(rows, [average.sd for _, average, strikes, _ in cases(f) for _ in strikes]):
             r["sd"] = sd
-            if not r["variance"][0]:                                     # no path of plain Monte Carlo paid anything
+            if r["variance"][0] < 1e-18:                                # no plain path paid: rounding error only
                 r["gains"] = r["gain_errors"] = [None]*3
     number = lambda x, e: "not measured" if x is None else f"{x:.3g} ({100*e/x:.1g}%)"
 
@@ -111,7 +111,7 @@ def report(folder):
     for i, m in enumerate(METHODS):
         # Fewer than 100 paths in the band: the split has no usable standard error.
         z = np.array([(r["estimate"][i]-r["price"])/r["standard_error"][i] for f in FAMILIES for r in data[f]
-                      if r["price"] is not None and r["standard_error"][i] and (m != "split" or r["paths_in_band"] >= 100)])
+                      if r["price"] is not None and r["standard_error"][i] > 1e-15 and (m != "split" or r["paths_in_band"] >= 100)])
         print(f"| {m} | {len(z)} | {np.sum(abs(z) > 1.96)} | {abs(z).max():.2f} |")
     pairs = [(r["estimate"][i]-r["estimate"][3])/math.hypot(r["standard_error"][i], r["standard_error"][3])
              for f in FAMILIES for r in data[f] if r["price"] is None for i in (1, 2) if i == 1 or r["paths_in_band"] >= 100]
