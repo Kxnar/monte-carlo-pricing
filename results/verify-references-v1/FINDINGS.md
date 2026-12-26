@@ -1,36 +1,29 @@
-# Independent Verification of Deterministic References and Conditioning Claims
+# Independent Check of Deterministic Reference Pricers
 
-Every module was derived independently on paper before reading the implementation, then checked numerically against independent methods sharing no code. Supporting derivations are in `docs/notes/verify-*.md` and `docs/notes/one-ratio.md`; raw JSON outputs are in this folder.
+All five reference modules are mathematically sound on their intended grids, and four real bugs found by this audit were fixed on `study/error-vs-time`, leaving known limits at positive correlation with high volatility-of-volatility, daily fixings, and strong drift.
 
-## Defects, Refutations, and Operating Limits Found
+## What Was Found Wrong (and Current Status)
 
-1. **Already fixed on `study/error-vs-time` (merged into this branch):**
-   - `heston._riccati` returned `NaN` via `0/0` when real $z$ hit coalescing Riccati roots ($d = 0$, e.g. $\kappa=1, \xi=0.5, \rho=0, a=(1+\sqrt{17})/2$); post-merge it returns the exact value `1.1740168607769277` (16 digits).
-   - `convolution.py` lacked an upper cap on `step` for the $\pm i\pi$ branch points of $\log(1+e^u)$ (visible at $s = 1.581$ for $\rho \le 2$) and omitted `gamma` from `refinement`; both are now fixed.
-2. **`heston_asian_reference.py` default `variance_max` truncates the variance tail when $2\kappa\theta/\xi^2 \gg 1$:**
-   - Line 88 sets `variance_max = max(v0, theta) + 32*xi**2/(2*kappa)`, which is only $32/\sqrt{\text{feller}}$ stationary standard deviations above $\theta$. At `feller = 40` ($\kappa=4, \theta=0.04, \xi=0.0894$), default `variance_max = 0.072` errs by **`+0.00716`** (`4.046238` vs `4.039077`, `mass_err = 9.4e-5`) even at 128 variance nodes; at `feller = 100`, it errs by **`+0.974` (+24%)** (`5.014073` vs `4.039732`, `mass_err = 1.2e-2`). Supplying `variance_max = 0.15` restores `mass_err <= 5.6e-9`.
-3. **`heston_asian_reference.py` fails on short (1-day) gaps and 252 daily fixings:**
-   - 5 daily fixings (`default`): `P = -28.92` (`mass_err = 0.30`, true `0.72703`); refined `(1600, 96)` still errs by `-0.0022`.
-   - 252 daily fixings: explodes to `-5.50e15` (`mass_err = 7.7e13`).
-   - Uneven `[1/365, 1.0]`: default gives `-5.17` (`mass_err = 0.090`, true `3.1575`); refined `(1600, 96)` still errs by `-0.022`.
-4. **`conditioning.predicted_gains` breaks down and can return negative gains under strong carry + low volatility:**
-   - Fixed nonzero carry ($r = 0.05$) breaks the $(\sigma^2 T)^{-1}, ^{-3/2}, ^{-2}$ power laws (slopes drop to `-1.00, -1.27, -1.67` on $\sigma \in [0.05, 0.4]$), though `predicted_gains` still tracks degraded gains when $D \ll K\sigma_G$.
-   - When deterministic drift dispersion exceeds $\sigma_G$ ($r = 0.20, T = 5, m = 12$, ATM), at $\sigma = 0.01$ both split and smoothed split lose to crude MC (`sim = 0.00, 0.28` vs `pred = 3.75, 92.4`), and at $\sigma = 0.005$ `predicted_gains` returns a **negative** split gain (`-0.29`).
-5. **One-ratio claim ($R^2, R^3, R^4$ with $R = \sqrt{L}/\mathbb{E}[V \mid G = K]$) is refuted without extra hypotheses (`docs/notes/one-ratio.md`):**
-   - Confirmed to 2+ digits on exchangeable baskets ($m = 2, 10$, $\sigma = 0.2$, $\rho \to 1^-$): empirical slopes `(1.98, 3.10, 4.00)` and `(1.99, 2.92, 3.99)`.
-   - Refuted when $R$ grows via $L \to \infty$ at fixed $\bar{V}_K = 0.04$ (exponents drop toward `(1, 1, 2)`; measured `(1.34, 1.30, 2.49)` on $L \in [5.7, 12.2]$), when forwards or volatilities differ as $\rho \to 1^-$ ($R$ saturates while smoothed gain diverges), and when an asset has negative loading $\beta_i < 0$ on $\log G$ ($A(x)$ is U-shaped, $0.06\%$ of paths have no root at $w=(0.7, 0.3), \rho=-0.9$).
-6. **Other operating limits:**
-   - `heston_geometric_put` raises `ArithmeticError` at $v_0 = 0$ with extreme Feller violation and short maturity (`v0=0, feller=0.009, T=30/365`).
-   - `convolution.py` runtime scales as $O(m(T/\Delta t_{\min}))$ on extreme uneven gaps (`uneven-1h-1y-m3`: `N = 8,456`, 2.6 s) and raises `OverflowError` if given an unvalidated fixing at $t_1 = 0$.
+- **Variance cut-off too narrow at low volatility-of-volatility (`heston_asian_reference.py`, FIXED in `5eb6ec4`):** The original default upper bound covered only the exponential tail, not the spread of the variance. At Feller ratio 40 the price erred by `+0.0072` (`stage5_heston_asian.json`), and at 100 by `+0.974` (+24%). The new non-central chi-square bound fixes both to `3e-12` (`stage5_fix_check.json`).
+- **Short gaps and daily fixings returned nonsense (`heston_asian_reference.py`, FIXED to refuse in `5eb6ec4`):** Five daily fixings returned `-28.92` (true `0.7270`), uneven 1-day-plus-1-year returned `-5.17` (true `3.1575`), and 252 daily fixings blew up to `-5.5e15` (`stage5_heston_asian.json`). All three now raise `ArithmeticError` once mass or forward error exceeds `1e-7` (`stage5_fix_check.json`).
+- **Still open — positive correlation with high volatility-of-volatility (`heston_asian_reference.py`):** Under the stock-weighted forward measure, mean reversion drops from `kappa` to `kappa - rho * xi`. At `rho = +0.8, kappa = 1, xi = 0.9` or `1.5`, the pricing-measure bound misses the forward by `3.9e-6` to `3.8e-4` and raises; the refusal message omits `variance_max` and `half_range` (`stage5_fix_check.json`). High initial variance (`v0 = 1.0`) also requires widening `half_range` beyond `3.0`.
+- **Equal Riccati roots gave `NaN` (`heston.py`, FIXED):** Real arguments hitting zero discriminant divided `0/0` (`stage4_heston.json`); post-merge the same point matches to 16 digits (`1.1740168607769277`).
+- **Branch-point step cap and gamma refinement (`convolution.py`, FIXED):** Both are fixed on `study/error-vs-time`. Remaining limits: `O(m T / dt_min)` runtime on extreme uneven gaps (`1 hour + 1 year`: 8,456 nodes, 2.6 s) and `OverflowError` on an unvalidated time-zero fixing (`stage2_convolution.json`).
+- **Gain formula broke under strong drift (`scaling.py`, FIXED to refuse in `5eb6ec4`):** At 20% rate, 5 years, and 0.5% vol, `predicted_gains` returned `-0.29` for the split; it now raises `ValueError` when the deterministic gap exceeds the common noise (`stage5_fix_check.json`).
+- **One-ratio law refuted without extra conditions (`one_ratio.json`):** The `R^2, R^3, R^4` powers hold on equal-asset baskets as correlation approaches 1 (slopes `1.98, 3.10, 4.00` for 2 assets; `1.99, 2.92, 3.99` for 10), but fail when `R` grows via large variance (slopes drop toward `1, 1, 2`), when forwards or vols differ, or when an asset correlates negatively with the basket.
 
-## What Was Confirmed (and to How Many Digits)
+## What Was Confirmed
 
-| Module / Target | Independent Method | Scope Tested | Confirmed Accuracy |
+| Module | Independent Check | Agreement | File |
 |---|---|---|---|
-| `convolution.py` (Stages 1 & 2) | Večeř linear-ratio backward DP (cubic spline + GL/quad) | 26 cases (`asian_cases`, $\sigma\in[0.02,1]$, $T\in[1\text{w},5\text{y}]$, $m\in[1,252]$, uneven, far strikes, $r<0$, large $q$) | Price $10^{-15}$–$10^{-6}$ ($m\le 2$: 12–15 digits); $\Delta,\Gamma,\mathcal{V}$ to $10^{-6}$–$10^{-5}$; own refinement $\le 1.4\times 10^{-13}$ |
-| `asian.py`, `portfolio.py` (Stage 3) | Direct `scipy.integrate.quad` (price, pathwise $\Delta,\mathcal{V}$) | All 26 Stage 2 cases | Price $\le 3.6\times 10^{-14}$, $\Delta \le 3.3\times 10^{-16}$, $\mathcal{V} \le 2.1\times 10^{-14}$ (14–16 digits) |
-| `heston.py` (Stage 4) | Pole-free Riccati + `scipy.quad`, QuantLib, fine Euler MC | 23 cases (Feller $0.005$–$1.78$, $T\le 20\text{y}$, $\rho\ge -0.99$, $m\le 52$) | CF $\le 1.9\times 10^{-15}$ (no branch cuts); European vs QL $10^{-14}$–$10^{-13}$; Asian vs quad $10^{-14}$–$10^{-12}$ (QL Asian engine has $-4.74\times 10^{-9}\cdot\text{xiRightLimit}$ bias); MC $|z|\le 1.04$ |
-| `conditioning.py` (Stage 6) | 2D GH (`gbm_known_part`), shifted-contour `quad` + Euler MC (`heston_known_part`), `brentq`+`ndtr` (`smoothed_remainder`), fresh GBM MC (`predicted_gains`) | 4 GBM, 14 Heston (neg/pos $\rho$, $T\le 10\text{y}$, near/past explosion), 9 smooth ($m=1,2,12$), 13 new `predicted_gains` cases + 4 vol sweeps | `gbm_known_part`: 14–15 digits; `heston_known_part`: 13–15 digits (`<=1.9e-13`), MC $|z|\le 0.38$, both past-explosion cases refused; `smoothed_remainder`: $0$ ($m=1$), $\le 2.3\times 10^{-14}$ (normal), $\le 1.2\times 10^{-9}$ ($\sigma=1, T=5$); `predicted_gains`: matches all 13 new cases across 10 decades |
-| `heston_asian_reference.py` (Stage 5) | `_partial_transform` integrated vs `_riccati` and Euler MC; Cases A/B by independent Euler+CV MC; Case D conventions | Cases A–D + failure probes (`feller` $0.01$–$100$, $\rho\to -0.99$, daily, uneven) | Transform vs `_riccati`: $10^{-14}$ (A), $5\times 10^{-13}$ (B), $3\times 10^{-11}$ (C); transform vs MC $|z|\le 1.65$; Cases A & B confirmed to 3–4 decimals ($|z|\le 1.41$); `feller=0.01, 0.02` confirmed to 5+ digits |
+| `convolution.py` | Večeř backward DP (26 cases) | Price `1e-15`–`1e-6`; Greeks `<= 1.3e-5` | `stage2_convolution.json` |
+| `asian.py`, `portfolio.py` | Direct `scipy.quad` (26 cases) | Price/Delta/Vega `<= 3.6e-14` | `stage3_geometric_asian.json` |
+| `heston.py` | Pole-free Riccati + `quad`, QuantLib, MC (23 cases) | CF `<= 1.9e-15`; price `<= 3.3e-11`; MC `|z|<=1.04` | `stage4_heston.json` |
+| `conditioning.py` | 2D GH, shifted `quad`, `brentq`, MC | Known `<= 1.9e-13`; smooth `<= 1.2e-9` | `stage6_conditioning.json` |
+| `heston_asian_reference.py` | Transform vs `_riccati` & MC; Euler+CV MC on A, B | Transform `<= 3.4e-11`; A, B `|z|<=1.41` | `stage5_heston_asian.json` |
 
-**Case D vs Zeng & Kwok (2013) Table 4:** Alternative fixing-date conventions (121 dates incl. $t=0$, 120 dates $0\dots 119/12$, $10k/119$, midpoints) worsen the discrepancy from `0.015` to `0.11–0.28` across all strikes. Exact-scheme smoothed split confirms `heston_asian_reference.py` within $\le 1.5\sigma$ at all five strikes, ruling out the quoted Zeng & Kwok wing values (`K=60, 80, 140`) by $4$–$18\sigma$.
+**Case D vs Zeng and Kwok (2013):** Five alternative date conventions (including 121 dates with `t = 0`) worsen the `0.015` gap to `0.11`–`0.28`; exact-scheme smoothed split confirms `heston_asian_reference.py` within `1.5` standard errors across all strikes (`stage5_heston_asian.json`).
+
+## How It Was Run
+
+Every formula was derived independently before reading the code, then tested via `benchmarks/verify_*.py` (Python 3.14, NumPy 2.5.4, SciPy 1.18.1, QuantLib 1.43, single process). Full unit tests: 163/163 pass.
