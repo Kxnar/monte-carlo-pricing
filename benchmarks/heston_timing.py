@@ -26,7 +26,8 @@ from mcpricing.mlmc import run_plan
 from mcpricing.workbench_common import environment_metadata, write_json
 
 BLOCK, ROUNDS, MINIMUM = 4096, 7, 0.1
-WHOLE = [("euler-none", .02), ("euler-all", .002), ("qe-put", .002), ("qe-all", .001), ("exact-all", .001)]
+WHOLE = ("euler-none", "euler-all", "qe-put", "qe-all", "exact-all")
+WHOLE_STEPS = 2e7                              # each at the tightest target that needs no more variance steps
 
 
 def time_in_turn(tasks):
@@ -57,8 +58,11 @@ def measure(case, folder):
             sampler = problem.sampler(scheme, np.array([strike]), np.ones((1, 1, 3)), coupled)
             for level in range(1 if coupled else 0, LEVELS):
                 blocks[scheme, coupled, level] = lambda s=sampler, l=level: s(l, BLOCK, rng)
-    for r in all_rows:
-        if r["strike"] == strike and (r["method"], r["target"]) in WHOLE:
+    for method in WHOLE:
+        affordable = [r for r in all_rows if (r["method"], r["strike"]) == (method, strike)
+                      and r["plan"].predicted_cost <= WHOLE_STEPS]
+        if affordable:
+            r = min(affordable, key=lambda r: r["target"])
             scheme, _, single = METHODS[r["method"]]
             sampler = problem.sampler(scheme, np.array([strike]), r["coefficients"], not single)
             costs = problem.costs(scheme, not single)
