@@ -57,6 +57,24 @@ class RemainderTests(unittest.TestCase):
         self.assertAlmostEqual(got, (8*(value(h)-value(-h))-(value(2*h)-value(-2*h)))/(12*h), delta=1e-7*abs(got))
 
 
+class MeanTests(unittest.TestCase):
+    def test_the_mean_equals_the_reference_without_random_numbers(self):
+        """With three fixings the expectation is a smooth integral over three normals, so Hermite nodes
+        in their place give the mean of the estimator itself, free of sampling error."""
+        x, w = np.polynomial.hermite_e.hermegauss(30)
+        z = np.array([a.ravel() for a in np.meshgrid(x, x, x)])
+        w = np.multiply.outer(np.multiply.outer(w, w), w).ravel()/(2*math.pi)**1.5
+        for strike, model, times in ((90., GBM(), (.25, .5, 1.)), (105., replace(CALM, volatility=.35), (.1, .7, 1.2))):
+            contract, gaps = AsianPut(strike, times, times[-1]), np.diff(times, prepend=0.)[:, None]
+            means = np.broadcast_to((model.rate-model.dividend-.5*model.volatility**2)*gaps, z.shape)
+            sds = np.broadcast_to(model.volatility*np.sqrt(gaps), z.shape)
+            rest = remainder_derivatives(100., strike, means, sds, z, *scale_moments(model, gaps[:, 0], means, sds)) @ w
+            value, first, second, scale = _gbm_known(model, contract)+math.exp(-model.rate*times[-1])*rest
+            r = asian_put_reference(model, contract)
+            np.testing.assert_allclose([value, first/100., (second-first)/100.**2, scale],
+                                       [r.price, r.delta, r.gamma, model.volatility*r.vega], rtol=1e-12)
+
+
 class KnownPartTests(unittest.TestCase):
     def test_against_differences(self):
         for model, function, exact in ((CALM, _gbm_known, gbm_known_part), (FANG, _heston_known, heston_known_part),

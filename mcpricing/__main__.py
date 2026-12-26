@@ -41,6 +41,8 @@ def main():
     ap=subs.add_parser('asian-price',help='Price a GBM arithmetic Asian put with independent geometric control.')
     ap.add_argument('--strike',type=float,default=100.);ap.add_argument('--days',type=int,default=365)
     ap.add_argument('--fixings',type=int,default=12)
+    from .target import add_arguments,run as run_target
+    add_arguments(subs.add_parser('asian',help='Price an arithmetic Asian put and its Greeks to a requested error.'))
     pd=subs.add_parser('portfolio-demo',help='Nine signed Asian legs, covariance-aware risk, hedge and first-order P&L.')
     for command in (ap,pd):
         command.add_argument('--paths',type=int,default=16384);command.add_argument('--pilot-paths',type=int,default=4096)
@@ -57,6 +59,8 @@ def main():
                 elif args.command=='workbench-freeze':result=freeze_configuration(args.pilot,args.output)
                 else:result=run_workbench(args.configuration,args.output)
                 print(json.dumps({k:result[k] for k in ('schema_version','actual_counts','validation','forecast','adaptation') if k in result},indent=2))
+        elif args.command=='asian':
+            run_target(args)
         elif args.command=='portfolio-demo':
             from .workbench import portfolio_demo
             portfolio_demo(args.paths,args.pilot_paths,args.seed,args.block_size)

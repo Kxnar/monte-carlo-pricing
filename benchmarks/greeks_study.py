@@ -1,6 +1,6 @@
 """Do the gains of the control, the split and the smoothed split survive differentiation?
 
-    python benchmarks/greeks_study.py variance --output results/split-greeks-v1     (also: law, accuracy, coverage)
+    python benchmarks/greeks_study.py variance --output results/split-greeks-v1     (also: law, accuracy, repeat, coverage)
     python benchmarks/greeks_study.py report --output results/split-greeks-v1       (tables and gains.svg)
 
 Price, delta, gamma and vega (a relative change of all volatilities) of an arithmetic Asian put, by
@@ -15,7 +15,10 @@ A gain is the variance of plain over that of the method, per path. Stages:
     law        GBM at volatilities 5% to 80%, strike -1, 0 and 1 standard deviations of log G from its
                mean; Heston B and C at the money with the variance times 1/256 to 4
     variance   the 19 contracts of split_study.py
-    accuracy   smooth against the deterministic references of the same 19 contracts
+    accuracy   smooth against the deterministic references of the same 19 contracts; under Heston with
+               1 and 4 variance steps between fixings, to separate the time-stepping bias from the rest
+    repeat     400 fresh samples of 16,384 paths for each GBM contract, whose references are exact:
+               the z-scores should have mean 0 and mean square 1 (added after accuracy had been seen)
     coverage   95% normal intervals of smooth at 1,024 and 4,096 paths, 2,000 repeats (500 in case D)
 
 One file per stage and case; finished files are skipped.
@@ -119,35 +122,43 @@ def variance(name, stage="variance"):
 
 
 def references(model, contract, case):
-    """The four numbers without simulation: exact derivatives under GBM, differences of the recursion under Heston."""
+    """The four numbers without simulation, and how far they move when the step of vega's difference is halved."""
     if case in GBM_CASES:
         r = asian_put_reference(model, contract)
         return [r.price, r.delta, r.gamma, r.vega*model.volatility], None
     from mcpricing.heston_asian_reference import heston_asian_put_references
-    price = lambda m, strikes: np.array(heston_asian_put_references(m, contract.fixing_times, strikes).prices)
-    # P(S, K) is homogeneous, so one recursion at several strikes gives the prices at several spots.
-    results = []
-    for h in (.02, .01):
-        moves = np.exp(h*np.array([-2, -1, 0, 1, 2]))
-        p = price(model, tuple(contract.strike/moves))*moves
-        first, second = np.array([1, -8, 0, 8, -1]) @ p/(12*h), np.array([-1, 16, -30, 16, -1]) @ p/(12*h*h)
-        up = [float(price(scaled(model, math.exp(j*h)), (contract.strike,))[0]) for j in (-2, -1, 1, 2)]
-        results.append(to_greeks([p[2], first, second, np.array([1, -8, 8, -1]) @ up/(12*h)], model.spot))
-    return results[1].tolist(), np.abs(results[1]-results[0]).tolist()
+    run = lambda m: heston_asian_put_references(m, contract.fixing_times, (contract.strike,))
+    r, p = run(model), {j: run(scaled(model, math.exp(.01*j))).prices[0] for j in (-4, -2, -1, 1, 2, 4)}
+    fine, coarse = ((8*(p[j]-p[-j])-(p[2*j]-p[-2*j]))/(12*.01*j) for j in (1, 2))
+    return [r.prices[0], r.deltas[0], r.gammas[0], fine], abs(fine-coarse)
 
 
 def accuracy(name):
     rows = []
     for i, (label, model, contract) in enumerate(problems("accuracy", name)):
         n = BLOCK*GROUPS*BLOCKS_PER_GROUP[name]
-        estimate = price_with_greeks(model, contract, n_paths=n, seed=stable_seed(ROOT_SEED, "accuracy", name, i))
         reference, moved = references(model, contract, name)
-        values = np.array([getattr(estimate, g) for g in GREEKS])
-        z = (values-reference)/estimate.standard_errors
-        rows.append(dict(strike=label, estimate=values, standard_errors=estimate.standard_errors, reference=reference,
-                         reference_change=moved, known=estimate.known, z=z))
-        print("accuracy", name, label, z.round(2).tolist(), flush=True)
+        for steps in (1,) if name in GBM_CASES else (1, 4):
+            seed = stable_seed(ROOT_SEED, "accuracy", name, i, *([steps] if steps > 1 else []))
+            estimate = price_with_greeks(model, contract, n_paths=n, seed=seed, steps=steps)
+            values = np.array([getattr(estimate, g) for g in GREEKS])
+            z = (values-reference)/estimate.standard_errors
+            rows.append(dict(strike=label, steps=steps, estimate=values, standard_errors=estimate.standard_errors,
+                             reference=reference, vega_reference_change=moved, known=estimate.known, z=z))
+            print("accuracy", name, label, steps, z.round(2).tolist(), flush=True)
     return dict(greeks=GREEKS, paths=n, rows=rows)
+
+
+def repeat(name, samples=400, n=2**14):
+    _, model, contract = problems("repeat", name)[0]
+    reference, _ = references(model, contract, name)
+    z = []
+    for i in range(samples):
+        e = price_with_greeks(model, contract, n_paths=n, seed=stable_seed(ROOT_SEED, "repeat", name, i))
+        z.append((np.array([getattr(e, g) for g in GREEKS])-reference)/e.standard_errors)
+    print("repeat", name, np.mean(z, axis=0).round(3).tolist(), np.mean(np.square(z), axis=0).round(3).tolist(), flush=True)
+    return dict(greeks=GREEKS, paths=n, samples=samples, mean=np.mean(z, axis=0), mean_square=np.mean(np.square(z), axis=0),
+                beyond=np.mean(np.abs(z) > 1.96, axis=0))
 
 
 def coverage(name):
@@ -189,10 +200,19 @@ def report(folder):
     for _, title, rows in families:
         x, y = np.log([r["ratio"] for r in rows]), np.log([r["gains"] for r in rows]).reshape(len(rows), -1)
         print(f"| {title} | "+" | ".join(f"{b:.2f}" for b in np.polyfit(x, y, 1)[0])+" |")
-    scores = np.array([r["z"] for name in CASES for r in load("accuracy", name)["rows"]])
-    print("\nAgainst the references, by Greek: largest |z|, number beyond 1.96, mean square of z")
-    for g, z in zip(GREEKS, scores.T):
-        print(f"{g}: {abs(z).max():.2f}, {np.sum(abs(z) > 1.96)} of {len(z)}, {np.mean(z*z):.2f}")
+    checked = [(name in GBM_CASES, r["steps"], r["z"], np.subtract(r["estimate"], r["reference"])/r["reference"])
+               for name in CASES for r in load("accuracy", name)["rows"]]
+    print("\nAgainst the references: largest |z|, number beyond 1.96, mean square of z, largest relative difference")
+    for title, gbm, steps in (("GBM", True, 1), ("Heston, 1 step", False, 1), ("Heston, 4 steps", False, 4)):
+        z, off = (np.array([r[k] for r in checked if r[:2] == (gbm, steps)]) for k in (2, 3))
+        for i, g in enumerate(GREEKS):
+            print(f"{title}, {g}: {abs(z[:, i]).max():.2f}, {np.sum(abs(z[:, i]) > 1.96)} of {len(z)}, "
+                  f"{np.mean(z[:, i]**2):.2f}, {abs(off[:, i]).max():.1e}")
+    print("\nRepeats against the exact references: mean of z, mean square of z, share beyond 1.96\n")
+    for name in GBM_CASES:
+        r = load("repeat", name)
+        print(f"{name}: "+"; ".join(f"{g} {a:+.2f}, {b:.2f}, {100*c:.1f}%"
+                                    for g, a, b, c in zip(GREEKS, r["mean"], r["mean_square"], r["beyond"])))
     held = [(name, r["strike"], r["coverage"]) for name in CASES for r in load("coverage", name)["rows"]]
     print("\nCoverage of 95% intervals, % \n\n| case | strike | "+" | ".join(f"{g}, {n}" for n in SIZES for g in GREEKS)+" |\n|---|"+"---:|"*9)
     for name, strike, c in held:
@@ -215,7 +235,7 @@ def report(folder):
 
 
 STAGES = {"law": (lambda name: variance(name, "law"), tuple(LAWS)), "variance": (variance, CASES),
-          "accuracy": (accuracy, CASES), "coverage": (coverage, CASES)}
+          "accuracy": (accuracy, CASES), "repeat": (repeat, tuple(GBM_CASES)), "coverage": (coverage, CASES)}
 
 
 def main():
