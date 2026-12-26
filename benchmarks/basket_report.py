@@ -22,7 +22,7 @@ COLOURS = {"Asian option": "#257de0", "basket": "#f47230", "Asian basket": "#00b
 KINDS = {"asian": ("Asian option", "o"), "asian-basket": ("Asian basket", "^"), "equal-2": ("basket", "s"), "equal-5": ("basket", "D"),
          "equal-30": ("basket", "h"), "uneven": ("basket", "v"), "hedged": ("basket", "X"), "spots": ("basket", "P"), "levelled": ("basket", "p")}
 NAMES = {"equal-2": "2 equal assets", "equal-5": "5 equal assets", "equal-30": "30 equal assets", "uneven": "5 uneven assets",
-         "hedged": "negative loading", "spots": "spots 80 to 120", "levelled": "the same, levelled", "asian": "Asian option", "asian-basket": "Asian basket"}
+         "hedged": "negative loading", "spots": "spots 80 to 120", "levelled": "the same, equal forwards", "asian": "Asian option", "asian-basket": "Asian basket"}
 GAINS = METHODS[1:]
 
 
@@ -170,7 +170,7 @@ def check(data, study):
 def figure(folder, data):
     figure, axes = plt.subplots(2, 3, figsize=(10.5, 7.2), sharex=True)
     titles = ("geometric control: power 2", "split: power 3", "split, smoothed: power 4")
-    line = np.geomspace(.4, 1500, 50)
+    line = np.geomspace(.4, 3000, 50)
     for i, (title, power) in enumerate(zip(titles, (2, 3, 4))):
         top, bottom = axes[:, i]
         for n in (2, 5, 30):
@@ -190,14 +190,13 @@ def figure(folder, data):
         bottom.set_xlabel("R at the strike")
         for axis in (top, bottom):
             axis.minorticks_off()
-            axis.set_xlim(.35, 9000)
+            axis.set_xlim(.35, 20000)
     axes[0, 0].set_ylabel("gain over plain Monte Carlo, strike 100")
     axes[1, 0].set_ylabel("gain / constant(d, s, c²), all strikes")
     handles = [Line2D([], [], color=COLOURS[k], marker=m, ls="", ms=6, label=NAMES[f]) for f, (k, m) in KINDS.items()]
     figure.legend(handles=handles, loc="lower center", ncols=5, frameon=False, labelcolor="#666666")
     figure.tight_layout(rect=(0, .08, 1, 1))
     figure.savefig(folder/"law.svg", metadata={"Date": None})
-    figure.savefig(folder/"law.png", dpi=110) if folder.name == "draft" else None
 
 
 if __name__ == "__main__":
