@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace
 import math
 import numpy as np
 
+from . import native
 from .asian import _Moments, _validate_count
 from .conditioning import NODES, WEIGHTS, _band, _check_moments, _joint_transforms, heston_known_part
 from .gbm import GBM
@@ -45,7 +46,7 @@ class GreekEstimate:
     n_paths: int
 
 
-def remainder_derivatives(spot, strike, means, sds, normals, scale_means, scale_sds):
+def remainder_derivatives(spot, strike, means, sds, normals, scale_means, scale_sds, *, backend="auto"):
     """The smoothed remainder and three derivatives, shape (4, paths), undiscounted.
 
     Rows: the value of conditioning.smoothed_remainder; its first and second derivative in
@@ -53,6 +54,8 @@ def remainder_derivatives(spot, strike, means, sds, normals, scale_means, scale_
     ``scale_means`` and ``scale_sds``. A path without any variance left has G known; there the jump
     at G = K is ignored.
     """
+    if native.use_native(backend):
+        return native.remainder_derivatives(spot, strike, means, sds, normals, scale_means, scale_sds)
     live, alpha, beta, s, centre, low, top, dead = _band(spot, strike, means, sds, normals)
     values = np.zeros((4, means.shape[1]))
     if dead is not None:
@@ -117,13 +120,18 @@ def scaled(model, factor):
     return replace(model, v0=model.v0*factor**2, theta=model.theta*factor**2, xi=model.xi*factor)
 
 
-def _heston_known(model, contract, tolerance=1e-9, bump=0.02):
+def _heston_known(model, contract, tolerance=1e-9, bump=0.02, backend="auto"):
     """The same four under Heston.
 
     The spot enters the integral of conditioning.heston_known_part through S_0 and exp(-z log(K / S_0)),
     so a derivative in log S_0 multiplies one term by z and the other by z + 1. The derivative in the
     volatility is a central difference of the integral, extrapolated from two bumps.
     """
+    if native.use_native(backend):
+        val, first, second = native.heston_known_derivatives(model, contract, tolerance=tolerance)
+        known = lambda factor: native.heston_known_part(scaled(model, factor), contract, tolerance=tolerance)
+        slope = lambda h: (known(math.exp(h))-known(math.exp(-h)))/(2*h)
+        return np.array([val, first, second, (4*slope(bump/2)-slope(bump))/3])
     c = 0.5 if model.rho <= 0 else -0.5
     k, times = math.log(contract.strike/model.spot), np.asarray(contract.fixing_times)
     _check_moments(model, times, c)
@@ -138,11 +146,11 @@ def _heston_known(model, contract, tolerance=1e-9, bump=0.02):
     if c > 0:
         forward = model.spot*float(np.mean(np.exp((model.rate-model.dividend)*times)))
         first, second = first-forward, second-forward
-    known = lambda factor: heston_known_part(scaled(model, factor), contract, tolerance=tolerance)
+    known = lambda factor: heston_known_part(scaled(model, factor), contract, tolerance=tolerance, backend="numpy")
     slope = lambda h: (known(math.exp(h))-known(math.exp(-h)))/(2*h)
     discount = math.exp(-model.rate*contract.maturity)
-    return np.array([heston_known_part(model, contract, tolerance=tolerance), discount*first, discount*second,
-                     (4*slope(bump/2)-slope(bump))/3])
+    return np.array([heston_known_part(model, contract, tolerance=tolerance, backend="numpy"),
+                     discount*first, discount*second, (4*slope(bump/2)-slope(bump))/3])
 
 
 def scale_moments(model, gaps, means, sds):
@@ -159,31 +167,38 @@ def scale_moments(model, gaps, means, sds):
     return means-(model.rate-model.dividend)*gaps[:, None]-0.5*area, sds
 
 
-def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact", block_size=4096):
+def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact", block_size=4096, backend="auto"):
     """Price, delta, gamma and vega of an arithmetic Asian put under GBM or Heston.
 
     ``steps`` and ``scheme`` are those of conditioning.price_heston_asian and are ignored under GBM.
     """
     _validate_count(n_paths, "Path count")
     _validate_count(block_size, "Block size", 1)
+    compiled = native.use_native(backend)
+    choice = "native" if compiled else "numpy"
     gaps = np.diff(contract.fixing_times, prepend=0.0)
     rng, moments = np.random.default_rng(seed), _Moments(4)
+    z_buf = np.empty((len(gaps), min(block_size, n_paths))) if compiled and isinstance(model, GBM) else None
     for start in range(0, n_paths, block_size):
         n = min(block_size, n_paths-start)
         if isinstance(model, GBM):
             shape = (len(gaps), n)
             means = np.broadcast_to(((model.rate-model.dividend-0.5*model.volatility**2)*gaps)[:, None], shape)
-            sds, normals = np.broadcast_to(model.volatility*np.sqrt(gaps)[:, None], shape), rng.standard_normal(shape)
+            sds = np.broadcast_to(model.volatility*np.sqrt(gaps)[:, None], shape)
+            normals = rng.standard_normal(out=z_buf[:, :n]) if z_buf is not None else rng.standard_normal(shape)
+        elif compiled:
+            means, sds, normals = native.heston_block(model, contract.fixing_times, steps, n, rng, scheme)
         else:
             parts = [(mean[0], sd[0], rng.standard_normal(n))
                      for mean, sd in return_moments(model, contract.fixing_times, (steps,), n, rng, scheme)]
             means, sds, normals = (np.array(x) for x in zip(*parts))
         moments.update(remainder_derivatives(model.spot, contract.strike, means, sds, normals,
-                                             *scale_moments(model, gaps, means, sds)).T)
+                                             *scale_moments(model, gaps, means, sds), backend=choice).T)
     # From (value, d/du, d2/du2, scale) to (price, delta, gamma, vega), u = log S_0.
     to_greeks = np.array([[1, 0, 0, 0], [0, 1/model.spot, 0, 0], [0, -1/model.spot**2, 1/model.spot**2, 0], [0, 0, 0, 1]])
     discount = math.exp(-model.rate*contract.maturity)
-    known = to_greeks @ (_gbm_known if isinstance(model, GBM) else _heston_known)(model, contract)
+    known = to_greeks @ (_gbm_known(model, contract) if isinstance(model, GBM)
+                         else _heston_known(model, contract, backend=choice))
     values = known+discount*(to_greeks @ moments.mean)
     errors = discount*np.sqrt(np.diag(to_greeks @ moments.covariance @ to_greeks.T)/n_paths)
     return GreekEstimate(*map(float, values), tuple(map(float, errors)), tuple(map(float, known)), n_paths)

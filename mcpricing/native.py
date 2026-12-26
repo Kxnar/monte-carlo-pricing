@@ -25,6 +25,18 @@ def available() -> bool:
     return _ext is not None
 
 
+def use_native(backend: str) -> bool:
+    """Resolve ``backend`` in {"auto", "numpy", "native"} to whether compiled code should run."""
+    if backend == "numpy":
+        return False
+    if backend == "native":
+        _require_native()
+        return True
+    if backend == "auto":
+        return _ext is not None
+    raise ValueError("Backend must be auto, numpy or native.")
+
+
 def _require_native():
     if _ext is None:
         raise RuntimeError(
@@ -286,3 +298,52 @@ def heston_known_derivatives(model: Heston, contract: AsianPut, *, tolerance: fl
         ),
         dtype=np.float64,
     )
+
+
+def heston_block(model: Heston, fixing_times, steps: int, n: int, rng, scheme: str):
+    """Draw one block of (means, sds, normals) in the exact RNG order of conditioning.price_heston_asian."""
+    times = validate_times(fixing_times)
+    gaps = np.diff(times, prepend=0.0)
+    m = len(gaps)
+    if scheme == "qe":
+        vz, normals = np.empty((m, steps, n)), np.empty((m, n))
+        for k in range(m):
+            rng.standard_normal(out=vz[k])
+            rng.standard_normal(out=normals[k])
+        means, sds = qe_moments(model, times, vz)
+        return means, sds, normals
+    if scheme == "exact":
+        means, sds, normals = np.empty((m, n)), np.empty((m, n)), np.empty((m, n))
+        v, nonc = np.full(n, model.v0), np.empty(n)
+        tilt, indep = model.rho / model.xi, 1.0 - model.rho**2
+        carry, df = model.rate - model.dividend, 4.0 * model.kappa * model.theta / model.xi**2
+        for k in range(m):
+            gap = float(gaps[k])
+            h = gap / steps
+            decay = math.exp(-model.kappa * h)
+            scale = model.xi**2 * (1.0 - decay) / (4.0 * model.kappa)
+            factor = decay / scale
+            v0 = v.copy()
+            if steps == 1:
+                np.multiply(v, factor, out=nonc)
+                v_new = rng.noncentral_chisquare(df, nonc)
+                v_new *= scale
+                area = 0.5 * h * (v0 + v_new)
+                v = v_new
+            else:
+                area = 0.5 * h * v0
+                for i in range(steps):
+                    np.multiply(v, factor, out=nonc)
+                    v_new = rng.noncentral_chisquare(df, nonc)
+                    v_new *= scale
+                    v = v_new
+                    area += (0.5 * h if i == steps - 1 else h) * v
+            means[k] = carry * gap + tilt * (v - v0 - model.kappa * (model.theta * gap - area)) - 0.5 * area
+            np.multiply(area, indep, out=sds[k])
+            np.sqrt(sds[k], out=sds[k])
+            rng.standard_normal(out=normals[k])
+        return means, sds, normals
+    from .heston_paths import return_moments
+    parts = [(mean[0], sd[0], rng.standard_normal(n))
+             for mean, sd in return_moments(model, times, (steps,), n, rng, scheme)]
+    return tuple(np.array(x) for x in zip(*parts))

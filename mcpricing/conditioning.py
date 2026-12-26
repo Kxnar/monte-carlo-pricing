@@ -33,6 +33,7 @@ from dataclasses import dataclass
 import math
 import numpy as np
 
+from . import native
 from .asian import _Moments, _validate_count
 from .heston import _riccati, half_line
 from .heston_paths import return_moments
@@ -119,7 +120,7 @@ def _check_moments(model, times, c):
         D = _riccati(model, a.astype(complex), D.astype(complex), gaps[k])[1].real
 
 
-def heston_known_part(model, contract, *, tolerance=1e-9):
+def heston_known_part(model, contract, *, tolerance=1e-9, backend="auto"):
     """Discounted E[(K - A) 1{G < K}] under the exact Heston dynamics.
 
     With Y = log(G / S_0), k = log(K / S_0) and a vertical line Re z = c,
@@ -134,6 +135,8 @@ def heston_known_part(model, contract, *, tolerance=1e-9):
     infinite. Infinite ones are detected and refused. ``tolerance`` is relative
     to the spot; see heston.half_line.
     """
+    if native.use_native(backend):
+        return native.heston_known_part(model, contract, tolerance=tolerance)
     c = 0.5 if model.rho <= 0 else -0.5
     k = math.log(contract.strike/model.spot)
     times = np.asarray(contract.fixing_times)
@@ -187,7 +190,7 @@ def _band(spot, strike, means, sds, normals, tolerance=1e-7):
     raise ArithmeticError("Newton's method for the edge of the band did not converge.")
 
 
-def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7):
+def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7, backend="auto"):
     """E[(A - K)^+ 1{G < K}] given everything but the direction of log G, undiscounted.
 
     ``means`` and ``sds`` (fixings, paths) are the conditional moments of the
@@ -204,6 +207,8 @@ def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7):
     integral over [x_A, x_G] uses six Gauss-Legendre nodes: the interval is short
     and the integrand analytic.
     """
+    if native.use_native(backend):
+        return native.smoothed_remainder(spot, strike, means, sds, normals, tolerance=tolerance)
     live, alpha, beta, _, _, low, top, dead = _band(spot, strike, means, sds, normals, tolerance)
     values = np.zeros(means.shape[1])
     if dead is not None:
@@ -220,7 +225,8 @@ def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7):
     return values
 
 
-def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact", smooth=True, block_size=4096):
+def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact", smooth=True, block_size=4096,
+                       backend="auto"):
     """Arithmetic Asian put under Heston: the known part plus a simulated remainder.
 
     Estimates the put for the scheme's own law of the remainder with ``steps``
@@ -231,19 +237,24 @@ def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact
     """
     _validate_count(n_paths, "Path count")
     _validate_count(block_size, "Block size", 1)
+    compiled = native.use_native(backend)
+    choice = "native" if compiled else "numpy"
     rng, moments = np.random.default_rng(seed), _Moments(1)
     for start in range(0, n_paths, block_size):
         n = min(block_size, n_paths-start)
-        parts = [(mean[0], sd[0], rng.standard_normal(n))
-                 for mean, sd in return_moments(model, contract.fixing_times, (steps,), n, rng, scheme)]
-        means, sds, normals = (np.array(x) for x in zip(*parts))
+        if compiled:
+            means, sds, normals = native.heston_block(model, contract.fixing_times, steps, n, rng, scheme)
+        else:
+            parts = [(mean[0], sd[0], rng.standard_normal(n))
+                     for mean, sd in return_moments(model, contract.fixing_times, (steps,), n, rng, scheme)]
+            means, sds, normals = (np.array(x) for x in zip(*parts))
         if smooth:
-            values = smoothed_remainder(model.spot, contract.strike, means, sds, normals)
+            values = smoothed_remainder(model.spot, contract.strike, means, sds, normals, backend=choice)
         else:
             logs = np.cumsum(means+sds*normals, axis=0)
             values = remainder(contract.strike, model.spot*np.exp(logs).mean(axis=0), model.spot*np.exp(logs.mean(axis=0)))
         moments.update(values[:, None])
     discount = math.exp(-model.rate*contract.maturity)
-    known = heston_known_part(model, contract)
+    known = heston_known_part(model, contract, backend=choice)
     return SplitEstimate(known+discount*float(moments.mean[0]),
                          discount*math.sqrt(float(moments.covariance[0, 0])/n_paths), known, n_paths)

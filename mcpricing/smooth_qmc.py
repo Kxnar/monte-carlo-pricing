@@ -28,6 +28,7 @@ import math
 
 import numpy as np
 
+from . import native
 from .conditioning import gbm_known_part, heston_known_part, smoothed_remainder
 from .gbm import GBM
 from .heston_paths import return_moments
@@ -81,11 +82,12 @@ def widen(z, count, scale):
     return z, scale**min(count, len(z)) * np.exp(-exponent)
 
 
-def gbm_remainder(model, times, strikes, construction="pca", widened=WIDENED, scale=SCALE):
+def gbm_remainder(model, times, strikes, construction="pca", widened=WIDENED, scale=SCALE, *, backend="auto"):
     """Dimension m - 1 and the function from normals (paths, m - 1) to one array per strike.
 
     Each array is an unbiased, discounted sample of the remainder E[(A - K)^+ 1{G < K} | y].
     """
+    choice = "native" if native.use_native(backend) else "numpy"
     gaps = np.diff(times, prepend=0.0)
     sds = model.volatility * np.sqrt(gaps)
     means = (model.rate - model.dividend - 0.5 * model.volatility**2) * gaps
@@ -96,7 +98,7 @@ def gbm_remainder(model, times, strikes, construction="pca", widened=WIDENED, sc
         y, weight = widen(z.T, widened, scale)
         shape = (len(gaps), len(z))
         moments = np.broadcast_to(means[:, None], shape), np.broadcast_to(sds[:, None], shape)
-        return [discount * weight * smoothed_remainder(model.spot, k, *moments, Q @ y) for k in strikes]
+        return [discount * weight * smoothed_remainder(model.spot, k, *moments, Q @ y, backend=choice) for k in strikes]
 
     return len(gaps) - 1, integrand
 
@@ -117,7 +119,7 @@ def interleave(n_variance, n_returns, order):
 
 def heston_remainder(model, times, strikes, *, steps=1, moments=None, order="interleaved",
                      variance_construction="pca", return_construction="pca",
-                     widened=WIDENED, scale=SCALE):
+                     widened=WIDENED, scale=SCALE, backend="auto"):
     """As gbm_remainder, for Heston: m * steps variance normals and m - 1 return normals.
 
     The direction u depends on the variance path, so each path has its own reflection. The
@@ -127,6 +129,8 @@ def heston_remainder(model, times, strikes, *, steps=1, moments=None, order="int
     leave the coordinates as they are. ``moments`` maps variance normals (m, steps, paths) to the
     conditional means and standard deviations of the log-returns; the default is the qe scheme.
     """
+    compiled = native.use_native(backend)
+    choice = "native" if compiled else "numpy"
     m = len(times)
     gaps = np.diff(times, prepend=0.0)
     fine = np.repeat(gaps / steps, steps)
@@ -144,9 +148,12 @@ def heston_remainder(model, times, strikes, *, steps=1, moments=None, order="int
     weights = np.arange(m, 0, -1)[:, None]
     discount = math.exp(-model.rate * times[-1])
     if moments is None:
-        def moments(normals):
-            pairs = return_moments(model, times, (steps,), normals.shape[2], None, "qe", normals)
-            return [np.array(x)[:, 0] for x in zip(*pairs)]
+        if compiled:
+            moments = lambda normals: native.qe_moments(model, times, normals)
+        else:
+            def moments(normals):
+                pairs = return_moments(model, times, (steps,), normals.shape[2], None, "qe", normals)
+                return [np.array(x)[:, 0] for x in zip(*pairs)]
 
     def integrand(z):
         y, ratio = widen(z[:, for_returns].T, widened, scale)
@@ -155,13 +162,13 @@ def heston_remainder(model, times, strikes, *, steps=1, moments=None, order="int
         length = np.sqrt(np.sum(direction**2, axis=0))
         # Without variance there is no direction and the normals are multiplied by zero anyway.
         normals = reflect(direction / np.where(length > 0, length, 1), R @ y)
-        return [discount * ratio * smoothed_remainder(model.spot, k, means, sds, normals) for k in strikes]
+        return [discount * ratio * smoothed_remainder(model.spot, k, means, sds, normals, backend=choice) for k in strikes]
 
     return m * steps + m - 1, integrand
 
 
 def price_asian_smooth_rqmc(model, contract, n_points, n_randomisations, seed, *, steps=1,
-                            confidence=0.95, block_size=4096):
+                            confidence=0.95, block_size=4096, backend="auto"):
     """Arithmetic Asian put: the exactly known part plus RQMC on the smoothed remainder.
 
     Under GBM the estimate is unbiased. Under Heston the known part is exact and the remainder
@@ -169,14 +176,16 @@ def price_asian_smooth_rqmc(model, contract, n_points, n_randomisations, seed, *
     independent observation is one randomisation, as in qmc.price_asian_rqmc. Nothing is fitted;
     WIDENED, SCALE and the orderings were fixed on pilot runs (results/rqmc-smooth-v1).
     """
+    choice = "native" if native.use_native(backend) else "numpy"
     times, strikes = contract.fixing_times, (contract.strike,)
     if len(times) < 2:
         raise ValueError("With one fixing the arithmetic and geometric averages are the same.")
     _validate_int(steps, "Step count", 1)
     if isinstance(model, GBM):
-        known, (dimension, integrand) = gbm_known_part(model, contract), gbm_remainder(model, times, strikes)
+        known, (dimension, integrand) = (gbm_known_part(model, contract),
+                                         gbm_remainder(model, times, strikes, backend=choice))
     else:
-        known, (dimension, integrand) = heston_known_part(model, contract), heston_remainder(
-            model, times, strikes, steps=steps)
+        known, (dimension, integrand) = (heston_known_part(model, contract, backend=choice),
+                                         heston_remainder(model, times, strikes, steps=steps, backend=choice))
     values = randomised_means(integrand, dimension, n_points, n_randomisations, seed, block_size)[0]
     return _estimate(known + values, n_points, len(times), confidence)

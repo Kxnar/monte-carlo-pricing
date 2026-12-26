@@ -11,16 +11,28 @@ import numpy as np
 
 from mcpricing import native
 from mcpricing.asian import ControlFit, fit_control as py_fit_control, geometric_put, price_asian as py_price_asian
-from mcpricing.conditioning import NODES, WEIGHTS, heston_known_part as numpy_heston_known, smoothed_remainder as numpy_remainder
+from mcpricing.conditioning import (
+    NODES,
+    WEIGHTS,
+    heston_known_part as cond_heston_known,
+    price_heston_asian,
+    smoothed_remainder as cond_smoothed_remainder,
+)
 from mcpricing.gbm import AsianPut, GBM, path_summaries
 from mcpricing.heston import Heston
 from mcpricing.heston_paths import return_moments
-from mcpricing.smooth_qmc import heston_remainder
+from mcpricing.smooth_qmc import heston_remainder, price_asian_smooth_rqmc
 from mcpricing.split_greeks import (
-    _heston_known as numpy_heston_known_greeks,
-    remainder_derivatives as numpy_remainder_derivatives,
+    _heston_known as split_heston_known,
+    price_with_greeks,
+    remainder_derivatives as split_remainder_derivatives,
     scale_moments,
 )
+
+numpy_remainder = lambda *a, **kw: cond_smoothed_remainder(*a, backend="numpy", **kw)
+numpy_heston_known = lambda *a, **kw: cond_heston_known(*a, backend="numpy", **kw)
+numpy_heston_known_greeks = lambda *a, **kw: split_heston_known(*a, backend="numpy", **kw)
+numpy_remainder_derivatives = lambda *a, **kw: split_remainder_derivatives(*a, backend="numpy", **kw)
 
 
 def backends():
@@ -575,9 +587,9 @@ class QuadraticExponentialTests(unittest.TestCase):
 
     def test_works_inside_the_smooth_qmc_remainder(self):
         model = self.MODELS[0]
-        dimension, plain = heston_remainder(model, self.TIMES, (100.0,), steps=2)
+        dimension, plain = heston_remainder(model, self.TIMES, (100.0,), steps=2, backend="numpy")
         _, compiled = heston_remainder(model, self.TIMES, (100.0,), steps=2,
-                                       moments=lambda z: native.qe_moments(model, self.TIMES, z))
+                                       moments=lambda z: native.qe_moments(model, self.TIMES, z), backend="native")
         z = np.random.default_rng(7).standard_normal((500, dimension))
         self.assertAlmostEqual(compiled(z)[0].mean() / plain(z)[0].mean(), 1, delta=1e-11)
 
@@ -683,6 +695,17 @@ class RemainderDerivativesTests(unittest.TestCase):
                         scale = np.maximum(np.abs(expected), np.abs(expected).mean(axis=1, keepdims=True) * 1e-3 + 1e-12)
                         self.assertLess(float(np.max(np.abs(got - expected) / scale)), 1e-9)
 
+        # Non-proportional scale_sds exercises nonzero scale_loading (q_j != 0) in Taylor terms k >= 3.
+        z2 = rng.standard_normal((4, 200))
+        m2 = np.full((4, 200), 0.01)
+        s2 = np.full((4, 200), 0.2)
+        sm2 = np.outer([0.3, 0.0, -0.1, 0.0], np.ones(200))
+        ss2 = np.outer([1.0, 0.0, 0.2, 0.0], np.ones(200))
+        exp2 = numpy_remainder_derivatives(100.0, 103.0, m2, s2, z2, sm2, ss2)
+        for backend in backends():
+            got2 = native._ext.remainder_derivatives(100.0, 103.0, m2, s2, z2, sm2, ss2, 1e-7, 1, backend, True)
+            np.testing.assert_allclose(got2, exp2, rtol=1e-11, atol=1e-12)
+
         # Threads and missing extension checks
         shape = (3, 100)
         z = rng.standard_normal(shape)
@@ -692,6 +715,65 @@ class RemainderDerivativesTests(unittest.TestCase):
         self.assertTrue(np.array_equal(native.remainder_derivatives(100.0, 100.0, a, s, z, a, s, threads=3), ref))
         with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
             native.remainder_derivatives(100.0, 100.0, a, s, z, a, s)
+
+
+@unittest.skipUnless(native.available(), "optional native extension mcpricing._native is not built")
+class PublicBackendParityTests(unittest.TestCase):
+    MONTHLY = tuple((i + 1) / 12 for i in range(12))
+    GBM_MODEL = GBM(spot=100.0, rate=0.03, dividend=0.01, volatility=0.25)
+    HESTON_MODEL = Heston(rate=0.0, v0=0.0175, kappa=1.5768, theta=0.0398, xi=0.5751, rho=-0.5711)
+    CONTRACT = AsianPut(100.0, MONTHLY, 1.0)
+
+    def test_price_heston_asian_backend_parity(self):
+        for scheme, steps in (("exact", 1), ("exact", 2), ("qe", 1), ("qe", 2), ("euler", 2)):
+            with self.subTest(scheme=scheme, steps=steps):
+                ref = price_heston_asian(self.HESTON_MODEL, self.CONTRACT, n_paths=512, seed=17,
+                                         steps=steps, scheme=scheme, backend="numpy")
+                got = price_heston_asian(self.HESTON_MODEL, self.CONTRACT, n_paths=512, seed=17,
+                                         steps=steps, scheme=scheme, backend="native")
+                self.assertAlmostEqual(got.price, ref.price, delta=1e-10)
+                self.assertAlmostEqual(got.standard_error, ref.standard_error, delta=1e-10)
+                self.assertAlmostEqual(got.known_part, ref.known_part, delta=1e-10)
+
+    def test_price_with_greeks_backend_parity(self):
+        for name, model, scheme in (("gbm", self.GBM_MODEL, "exact"),
+                                    ("heston-exact", self.HESTON_MODEL, "exact"),
+                                    ("heston-qe", self.HESTON_MODEL, "qe")):
+            with self.subTest(case=name):
+                ref = price_with_greeks(model, self.CONTRACT, n_paths=512, seed=23, scheme=scheme, backend="numpy")
+                got = price_with_greeks(model, self.CONTRACT, n_paths=512, seed=23, scheme=scheme, backend="native")
+                for a, b in zip((got.price, got.delta, got.gamma, got.vega),
+                                (ref.price, ref.delta, ref.gamma, ref.vega)):
+                    self.assertAlmostEqual(a, b, delta=1e-10)
+                for a, b in zip(got.standard_errors, ref.standard_errors):
+                    self.assertAlmostEqual(a, b, delta=1e-10)
+                for a, b in zip(got.known, ref.known):
+                    self.assertAlmostEqual(a, b, delta=1e-10)
+
+    def test_smooth_rqmc_backend_parity(self):
+        for name, model in (("gbm", self.GBM_MODEL), ("heston", self.HESTON_MODEL)):
+            with self.subTest(case=name):
+                ref = price_asian_smooth_rqmc(model, self.CONTRACT, 64, 4, seed=31, backend="numpy")
+                got = price_asian_smooth_rqmc(model, self.CONTRACT, 64, 4, seed=31, backend="native")
+                self.assertAlmostEqual(got.price, ref.price, delta=1e-10)
+                self.assertAlmostEqual(got.standard_error, ref.standard_error, delta=1e-10)
+
+    def test_pure_python_fallback_when_extension_missing(self):
+        ref_h = price_heston_asian(self.HESTON_MODEL, self.CONTRACT, n_paths=128, seed=5, backend="numpy")
+        ref_g = price_with_greeks(self.HESTON_MODEL, self.CONTRACT, n_paths=128, seed=5, backend="numpy")
+        ref_q = price_asian_smooth_rqmc(self.HESTON_MODEL, self.CONTRACT, 32, 2, seed=5, backend="numpy")
+        with mock.patch.object(native, "_ext", None):
+            self.assertEqual(price_heston_asian(self.HESTON_MODEL, self.CONTRACT, n_paths=128, seed=5), ref_h)
+            self.assertEqual(price_with_greeks(self.HESTON_MODEL, self.CONTRACT, n_paths=128, seed=5), ref_g)
+            self.assertEqual(price_asian_smooth_rqmc(self.HESTON_MODEL, self.CONTRACT, 32, 2, seed=5), ref_q)
+            with self.assertRaises(RuntimeError):
+                price_heston_asian(self.HESTON_MODEL, self.CONTRACT, n_paths=128, seed=5, backend="native")
+            with self.assertRaises(RuntimeError):
+                price_with_greeks(self.HESTON_MODEL, self.CONTRACT, n_paths=128, seed=5, backend="native")
+            with self.assertRaises(RuntimeError):
+                price_asian_smooth_rqmc(self.HESTON_MODEL, self.CONTRACT, 32, 2, seed=5, backend="native")
+        with self.assertRaises(ValueError):
+            price_heston_asian(self.HESTON_MODEL, self.CONTRACT, n_paths=128, seed=5, backend="bogus")
 
 
 def decimal_remainder(spot, strike, means, sds, normals):
