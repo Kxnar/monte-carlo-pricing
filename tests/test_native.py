@@ -451,6 +451,46 @@ class SmoothedRemainderTests(unittest.TestCase):
         self.compare(100.0, 90.0, np.broadcast_to(-0.5 * 2.5**2 * gaps, shape),
                      np.broadcast_to(2.5 * np.sqrt(gaps), shape), normals)
 
+    def test_taylor_switch_rejects_large_bands_and_spikes(self):
+        # Long horizon with high vol and a path with one huge fixing: P_10(d) can have no real root
+        # and Newton steps can bounce into |d * beta| <= 0.25 unless the boundary sign is checked.
+        m = 120
+        gaps = np.full((m, 1), 1.0 / 12.0)
+        vol = 0.25
+        mu = np.broadcast_to(-0.5 * vol**2 * gaps, (m, 4))
+        sd = np.broadcast_to(vol * np.sqrt(gaps), (m, 4))
+        z = np.zeros((m, 4))
+        z[0, 0] = 83.13662732546509
+        z[1, 0] = -z[0, 0]
+        for z_case in (z, np.repeat(z[:, :1], 4, axis=1)):
+            self.compare(100.0, 100.0, mu, sd, z_case)
+
+        rng = np.random.default_rng(12345)
+        mu_hi = np.broadcast_to(-0.5 * 2.0**2 * gaps, (m, 2000))
+        sd_hi = np.broadcast_to(2.0 * np.sqrt(gaps), (m, 2000))
+        z_hi = rng.standard_normal((m, 2000))
+        got_s = native._ext.smoothed_remainder(100.0, 100.0, mu_hi, sd_hi, z_hi, 1e-7, 1, "scalar", series=True)
+        got_d = native._ext.smoothed_remainder(100.0, 100.0, mu_hi, sd_hi, z_hi, 1e-7, 1, "scalar", series=False)
+        self.assertTrue(np.all(got_s >= 0.0))
+        np.testing.assert_allclose(got_s, got_d, rtol=1e-11, atol=1e-12)
+
+    def test_extreme_overflow_and_underflow_match_numpy(self):
+        # Extreme spike where exp(-0.5 * x^2) underflows to 0 (must not clamp at exp(-708))
+        # and where exp(alpha + beta * top) overflows (must raise ArithmeticError, not return NaN).
+        mu = np.zeros((12, 1))
+        sd = np.ones((12, 1))
+        z_under = np.zeros((12, 1))
+        z_under[0, 0], z_under[1, 0] = 600.0, -600.0
+        for backend in backends():
+            got = native._ext.smoothed_remainder(100.0, 100.0, mu, sd, z_under, 1e-7, 1, backend)
+            self.assertEqual(float(got[0]), 0.0, backend)
+
+        z_over = np.zeros((12, 1))
+        z_over[0, 0], z_over[1, 0] = 800.0, -800.0
+        for backend in backends():
+            with self.assertRaises(ArithmeticError, msg=backend):
+                native._ext.smoothed_remainder(100.0, 100.0, mu, sd, z_over, 1e-7, 1, backend)
+
     def test_values_against_exact_arithmetic(self):
         # The same integral in 40-digit arithmetic: the kernel is accurate to 1e-12 of each value.
         rng = np.random.default_rng(3)

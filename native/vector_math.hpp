@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 
 // Elementary functions for both units, written on the operations of a Simd type.
@@ -58,21 +59,37 @@ struct Math {
     static V exp(V x) noexcept {
         V k;
         const V r = reduce(x, k);
-        return exp_small(r) * Simd::power_of_two(k);
+        V val = exp_small(r) * Simd::power_of_two(k);
+        val = Simd::select(Simd::less_equal(x, Simd::splat(-708.4)), Simd::zero(), val);
+        return Simd::select(Simd::less_equal(Simd::splat(709.78), x), Simd::splat(HUGE_VAL), val);
     }
     // exp(x), and exp(x) - 1 without cancellation.
     static V exp(V x, V& minus_one) noexcept {
         V k;
         const V r = reduce(x, k), y = r * r, power = Simd::power_of_two(k);
         const V small = Simd::fmadd(r, polynomial(SINH, y), y * polynomial(COSH, y));  // exp(r) - 1
+        const auto under = Simd::less_equal(x, Simd::splat(-708.4));
+        const auto over = Simd::less_equal(Simd::splat(709.78), x);
+        const V inf = Simd::splat(HUGE_VAL);
         minus_one = Simd::fmadd(power, small, power - Simd::splat(1.0));
-        return Simd::fmadd(power, small, power);
+        minus_one = Simd::select(under, Simd::splat(-1.0), minus_one);
+        minus_one = Simd::select(over, inf, minus_one);
+        V val = Simd::fmadd(power, small, power);
+        val = Simd::select(under, Simd::zero(), val);
+        return Simd::select(over, inf, val);
     }
     static void exp(V x, V& up, V& down) noexcept {
         V k;
         exp_small(reduce(x, k), up, down);
+        const auto under = Simd::less_equal(x, Simd::splat(-708.4));
+        const auto over = Simd::less_equal(Simd::splat(709.78), x);
+        const V inf = Simd::splat(HUGE_VAL);
         up = up * Simd::power_of_two(k);
+        up = Simd::select(under, Simd::zero(), up);
+        up = Simd::select(over, inf, up);
         down = down * Simd::power_of_two(Simd::zero() - k);
+        down = Simd::select(over, Simd::zero(), down);
+        down = Simd::select(under, inf, down);
     }
 
     // log(x) for normal x > 0, with full relative accuracy near 1.
