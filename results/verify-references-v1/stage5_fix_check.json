@@ -1,0 +1,211 @@
+{
+  "metadata": {
+    "stage": "Step 2: sceptical check of commit 5eb6ec4",
+    "command": "benchmarks/verify_fix_5eb6ec4.py",
+    "python": "3.14.6",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "numpy": "2.5.4",
+    "source_hashes": {
+      "mcpricing/heston_asian_reference.py": "53700ba0bce85ee5ab3dd920b4ec57f60cf52d9e78e4ceb130307482aec43b5a",
+      "mcpricing/scaling.py": "568d883ad02573246470cad0cf8864a353a0d2c732a4238cda4cc3731f15a5f4"
+    }
+  },
+  "heston_asian_reference": [
+    {
+      "id": "feller-40-default",
+      "feller": 40.03823651587267,
+      "rho": -0.7,
+      "xi": 0.0894,
+      "kappa": 4.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": 4.06258,
+      "default_vmax": 0.13390757687866303,
+      "kw": {},
+      "status": "OK",
+      "price": 4.039077184211618,
+      "mass_error": 2.360334150353083e-12,
+      "forward_error": 3.184341679229874e-12
+    },
+    {
+      "id": "feller-100-default",
+      "feller": 100.00001012993854,
+      "rho": -0.7,
+      "xi": 0.06324555,
+      "kappa": 5.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": 5.044271885,
+      "default_vmax": 0.09199183260284456,
+      "kw": {},
+      "status": "OK",
+      "price": 4.039732331406152,
+      "mass_error": 2.3514523661560816e-12,
+      "forward_error": 3.0586644328423063e-12
+    },
+    {
+      "id": "pos-rho-xi0.9-1y",
+      "feller": 0.09876543209876543,
+      "rho": 0.8,
+      "xi": 0.9,
+      "kappa": 1.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": 0.2799999999999999,
+      "default_vmax": 14.247076581449592,
+      "kw": {},
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 3.9e-09 and the forward by 3.9e-06. Raise variance_nodes and frequency, or space the fixings out."
+    },
+    {
+      "id": "pos-rho-xi0.9-2y",
+      "feller": 0.09876543209876543,
+      "rho": 0.8,
+      "xi": 0.9,
+      "kappa": 1.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": 0.2799999999999999,
+      "default_vmax": 14.247076581449592,
+      "kw": {},
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 3.3e-07 and the forward by 3.8e-04. Raise variance_nodes and frequency, or space the fixings out."
+    },
+    {
+      "id": "pos-rho-xi1.5-1y",
+      "feller": 0.035555555555555556,
+      "rho": 0.8,
+      "xi": 1.5,
+      "kappa": 1.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": -0.20000000000000018,
+      "default_vmax": 38.118460969082655,
+      "kw": {},
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 9.6e-08 and the forward by 1.6e-04. Raise variance_nodes and frequency, or space the fixings out."
+    },
+    {
+      "id": "pos-rho-xi1.5-1y-wide",
+      "feller": 0.035555555555555556,
+      "rho": 0.8,
+      "xi": 1.5,
+      "kappa": 1.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": -0.20000000000000018,
+      "default_vmax": 38.118460969082655,
+      "kw": {
+        "variance_max": 100.0,
+        "variance_nodes": 96,
+        "half_range": 4.5
+      },
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 2.2e-09 and the forward by 1.7e-05. Raise variance_nodes and frequency, or space the fixings out."
+    },
+    {
+      "id": "v0-far-above-theta-0.5",
+      "feller": 1.777777777777778,
+      "rho": -0.7,
+      "xi": 0.3,
+      "kappa": 2.0,
+      "v0": 0.5,
+      "theta": 0.04,
+      "kappa_tilted": 2.21,
+      "default_vmax": 1.8662197768561406,
+      "kw": {},
+      "status": "OK",
+      "price": 12.813173686536853,
+      "mass_error": 4.853081225775213e-08,
+      "forward_error": 7.99502066772817e-08
+    },
+    {
+      "id": "v0-far-above-theta-1.0",
+      "feller": 1.777777777777778,
+      "rho": -0.7,
+      "xi": 0.3,
+      "kappa": 2.0,
+      "v0": 1.0,
+      "theta": 0.04,
+      "kappa_tilted": 2.21,
+      "default_vmax": 2.6018163074019443,
+      "kw": {},
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 6.0e-06 and the forward by 2.4e-06. Raise variance_nodes and frequency, or space the fixings out."
+    },
+    {
+      "id": "v0-far-above-theta-1.0-wide",
+      "feller": 1.777777777777778,
+      "rho": -0.7,
+      "xi": 0.3,
+      "kappa": 2.0,
+      "v0": 1.0,
+      "theta": 0.04,
+      "kappa_tilted": 2.21,
+      "default_vmax": 2.6018163074019443,
+      "kw": {
+        "half_range": 5.0,
+        "variance_nodes": 64
+      },
+      "status": "OK",
+      "price": 18.113346023907923,
+      "mass_error": 5.7476690074054204e-11,
+      "forward_error": 2.1945678607693253e-10
+    },
+    {
+      "id": "daily-5-must-raise",
+      "feller": 1.777777777777778,
+      "rho": -0.7,
+      "xi": 0.3,
+      "kappa": 2.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": 2.21,
+      "default_vmax": 1.0539387691339814,
+      "kw": {},
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 2.8e-01 and the forward by 2.7e-01. Raise variance_nodes and frequency, or space the fixings out."
+    },
+    {
+      "id": "uneven-1d-1y-must-raise",
+      "feller": 1.777777777777778,
+      "rho": -0.7,
+      "xi": 0.3,
+      "kappa": 2.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": 2.21,
+      "default_vmax": 1.0539387691339814,
+      "kw": {},
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 3.2e-01 and the forward by 3.2e-01. Raise variance_nodes and frequency, or space the fixings out."
+    },
+    {
+      "id": "daily-252-must-raise",
+      "feller": 1.777777777777778,
+      "rho": -0.7,
+      "xi": 0.3,
+      "kappa": 2.0,
+      "v0": 0.04,
+      "theta": 0.04,
+      "kappa_tilted": 2.21,
+      "default_vmax": 1.0539387691339814,
+      "kw": {
+        "frequency": 400.0,
+        "variance_nodes": 48
+      },
+      "status": "RAISED: ArithmeticError: The recursion misses the total probability by 1.9e+24 and the forward by 1.3e+24. Raise variance_nodes and frequency, or space the fixings out."
+    }
+  ],
+  "predicted_gains_guard": [
+    {
+      "sig": 0.05,
+      "status": "RAISED: ValueError: The two averages differ by more than their common noise; the leading order does not apply."
+    },
+    {
+      "sig": 0.02,
+      "status": "RAISED: ValueError: The two averages differ by more than their common noise; the leading order does not apply."
+    },
+    {
+      "sig": 0.01,
+      "status": "RAISED: ValueError: The two averages differ by more than their common noise; the leading order does not apply."
+    },
+    {
+      "sig": 0.005,
+      "status": "RAISED: ValueError: The two averages differ by more than their common noise; the leading order does not apply."
+    }
+  ]
+}
