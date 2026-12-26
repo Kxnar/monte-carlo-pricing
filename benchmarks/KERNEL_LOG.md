@@ -86,3 +86,49 @@ both streams, for 1, 3 and 12 fixings and for path numbers around 2^32 and 2^40.
 The parts of the C++ runtime that are linked statically (`vector_algorithms.obj`, 27 AVX instructions) choose
 their instructions at run time and are listed, not checked, by the script. The Linux branch of the script has not
 been run on this PC, which has no Linux tools; CI will be its first run.
+
+## Plain estimators on one thread
+
+**All numbers in this section were made under load** (other programs used most of the processor). They are
+minima over 120 interleaved repeats in one process of the CPU cycles per path and fixing, 16,384 paths, and serve
+to compare variants. The recorded benchmark is in `results/native-kernel-v2`.
+
+Where the time went before: of 5.55 ns, inverse normal 2.10, Philox 1.75, exponentials 1.64, rest 0.06 (`v3` above).
+
+| Change | 12 fixings: IID, antithetic, control | 52 fixings: IID, antithetic, control | Kept |
+|---|---:|---:|---|
+| `v3`, the last build of pass 1 | 24.0, 12.6, 23.9 | 21.5, 11.5, 21.8 | baseline |
+| Normals from 32-bit words by the method of Box and Muller; products of small steps; exp(x) and exp(-x) from one pair of polynomials | 17.0, 8.6, 16.7 | 15.2, 7.6, 14.9 | yes |
+| Polynomials unrolled by recursion | 13.1, 6.7, 12.8 | 11.1, 5.6, 11.0 | yes |
+
+A second run compared variants of the last row (time relative to it, same order of cells):
+
+| Variant | 12 fixings | 52 fixings | Kept |
+|---|---:|---:|---|
+| Exponential of a running sum instead of products of small steps | 1.22, 1.18, 1.20 | 1.25, 1.22, 1.27 | no: the products are faster |
+| One division shared by two vectors (it helped the inverse normal in `v3`) | 0.99, 0.99, 0.95 | 1.01, 1.00, 0.99 | no: within the spread |
+| Tiles of 32 paths | 1.01, 0.98, 0.97 | 1.01, 0.99, 1.00 | no |
+| Tiles of 128 paths | 1.00, 0.99, 0.96 | 1.00, 1.02, 0.99 | no |
+| Tiles of 256 paths | 0.96, 0.97, 0.94 | 0.99, 0.99, 0.97 | no: 1 to 6%, not separated from the spread; worth a quiet slot |
+
+Why these changes:
+
+- **Normals.** The inverse normal needs a logarithm and a root for 15% of the draws, which had to be collected and
+  put back. Box and Muller need one logarithm, one root and two polynomials for two normals, without branches. With
+  32-bit words one Philox block gives four normals instead of two. The price is a grid of 2^32 radii: E[Z^2] is too
+  small by log(2) / 2^33 = 8.1e-11, and E[exp(sZ)] by a relative 2.0e-12 at s = 0.2, 1.1e-9 at s = 1 and 3.9e-7 at
+  s = 2 (summed over the grid, not simulated). The relative sampling error of E[exp(sZ)] at 2^30 paths is 6e-6, 4e-5
+  and 2e-4. The largest normal is 6.76.
+- **Exponentials.** exp(+-x) = even(x^2) +- x odd(x^2) gives a path and its mirror image for the price of one, with no
+  division. If no step can exceed 1/2, S_j is a running product and the range reduction falls away; otherwise
+  the kernel sums the logarithms as before. The polynomials have relative errors below 5e-14.
+- **Geometric leg.** It costs one multiply-add per fixing and one exponential per path, as in pass 1.
+- **Unrolling.** Visual C++ 19.44 keeps a loop over five to eight coefficients as a loop.
+
+Mistake worth knowing: the first AVX2 version subtracted 2^52 + 2^30 - 1/2, which is not a double. Every angle was off
+by half a grid step (error of a normal up to 2e-9), invisible to any statistical test. The comparison with single
+Philox blocks at a tolerance of 1e-12 found it.
+
+Layout: one array per quantity over 64 paths, one pass per fixing, as in pass 1; the arrays stay in the first-level
+cache. Philox already handles eight blocks at a time; it now takes about 3.2 of 10.6 cycles, the normals 5.4 and the
+path 2.1 (IID, 52 fixings).

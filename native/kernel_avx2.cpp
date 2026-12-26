@@ -39,40 +39,6 @@ inline __m256d estrin7_pd(
     return _mm256_fmadd_pd(p47, x4, p03);
 }
 
-// Fast AVX2+FMA double-precision exp(x) (< 1 ULP for |x| <= 708).
-inline __m256d exp_pd(__m256d x) noexcept {
-    const __m256d abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7FFFFFFFFFFFFFFFULL));
-    if (_mm256_movemask_pd(_mm256_cmp_pd(_mm256_and_pd(x, abs_mask), _mm256_set1_pd(708.0), _CMP_NLE_UQ)) != 0) {
-        alignas(32) double xv[4], yv[4];
-        _mm256_store_pd(xv, x);
-        for (int i = 0; i < 4; ++i) yv[i] = std::exp(xv[i]);
-        return _mm256_load_pd(yv);
-    }
-
-    const __m256d magic = _mm256_set1_pd(6755399441055744.0);  // 1.5 * 2^52
-    const __m256d t = _mm256_fmadd_pd(x, _mm256_set1_pd(1.44269504088896340736), magic);
-    const __m256d k = _mm256_sub_pd(t, magic);
-    __m256d r = _mm256_fnmadd_pd(k, _mm256_set1_pd(6.93147180369123816490e-01), x);
-    r = _mm256_fnmadd_pd(k, _mm256_set1_pd(1.90821492927058770002e-10), r);
-
-    const __m256i ki = _mm256_add_epi64(_mm256_castpd_si256(t), _mm256_set1_epi64x(1023));
-    const __m256d scale = _mm256_castsi256_pd(_mm256_slli_epi64(ki, 52));
-
-    const __m256d r2 = _mm256_mul_pd(r, r);
-    const __m256d r4 = _mm256_mul_pd(r2, r2);
-    const __m256d r8 = _mm256_mul_pd(r4, r4);
-
-    const __m256d p07 = estrin7_pd(
-        r, r2, r4,
-        1.0, 1.0, 0.5, 1.0 / 6.0,
-        1.0 / 24.0, 1.0 / 120.0, 1.0 / 720.0, 1.0 / 5040.0);
-    const __m256d p89 = _mm256_fmadd_pd(_mm256_set1_pd(1.0 / 362880.0), r, _mm256_set1_pd(1.0 / 40320.0));
-    const __m256d p1011 = _mm256_fmadd_pd(_mm256_set1_pd(1.0 / 39916800.0), r, _mm256_set1_pd(1.0 / 3628800.0));
-    const __m256d p811 = _mm256_fmadd_pd(p1011, r2, p89);
-    const __m256d p812 = _mm256_fmadd_pd(_mm256_set1_pd(1.0 / 479001600.0), r4, p811);
-    return _mm256_mul_pd(_mm256_fmadd_pd(p812, r8, p07), scale);
-}
-
 // Fast AVX2+FMA double-precision log(x) for positive normal doubles x in [1.5e-11, 1.0].
 inline __m256d log_normal_pd(__m256d x) noexcept {
     const __m256i xi = _mm256_castpd_si256(x);
@@ -155,7 +121,7 @@ inline void central_num_den_pd(__m256d q, __m256d rc, __m256d& num, __m256d& den
 
 struct Avx2Simd {
     static constexpr size_t width = 4;
-    static constexpr size_t tile = 64;
+        static constexpr size_t tile = 64;
 
     struct Vec {
         __m256d v;
@@ -189,52 +155,79 @@ struct Avx2Simd {
     static void store(double* p, Vec x) noexcept { _mm256_store_pd(p, x.v); }
     static Vec fmadd(Vec a, Vec b, Vec c) noexcept { return {_mm256_fmadd_pd(a.v, b.v, c.v)}; }
     static Vec max(Vec a, Vec b) noexcept { return {_mm256_max_pd(a.v, b.v)}; }
-    static Vec exp(Vec a) noexcept { return {exp_pd(a.v)}; }
+    static Vec fnmadd(Vec a, Vec b, Vec c) noexcept { return {_mm256_fnmadd_pd(a.v, b.v, c.v)}; }
+    static Vec min(Vec a, Vec b) noexcept { return {_mm256_min_pd(a.v, b.v)}; }
+    static Vec sqrt(Vec a) noexcept { return {_mm256_sqrt_pd(a.v)}; }
+    static Vec round(Vec a) noexcept {
+        return {_mm256_round_pd(a.v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC)};
+    }
+
+    static __m256i integer(uint64_t x) noexcept { return _mm256_set1_epi64x(static_cast<int64_t>(x)); }
+
+    // 2^k for an integer k in [-1022, 1023]: adding 2^52 + 1023 leaves k + 1023 in the lowest bits.
+    static Vec power_of_two(Vec k) noexcept {
+        const __m256d biased = _mm256_add_pd(k.v, _mm256_set1_pd(0x1p52 + 1023.0));
+        return {_mm256_castsi256_pd(_mm256_slli_epi64(_mm256_castpd_si256(biased), 52))};
+    }
+    // m in [sqrt(1/2), sqrt(2)) and e with x = 2^e m, for normal x > 0.
+    static Vec mantissa(Vec x, Vec& e) noexcept {
+        const __m256i root_half = integer(0x3FE6A09E667F3BCDULL);
+        const __m256i shifted = _mm256_add_epi64(_mm256_sub_epi64(_mm256_castpd_si256(x.v), root_half),
+                                                 integer(1023ULL << 52));
+        const __m256i exponent = _mm256_or_si256(_mm256_srli_epi64(shifted, 52), integer(0x4330000000000000ULL));
+        e.v = _mm256_sub_pd(_mm256_castsi256_pd(exponent), _mm256_set1_pd(0x1p52 + 1023.0));
+        const __m256i fraction = _mm256_and_si256(shifted, integer(0x000FFFFFFFFFFFFFULL));
+        return {_mm256_castsi256_pd(_mm256_add_epi64(fraction, root_half))};
+    }
+
     static double sum(Vec a) noexcept {
         alignas(32) double out[4];
         _mm256_store_pd(out, a.v);
         return out[0] + out[1] + out[2] + out[3];
     }
 
-    static void uniforms(
-        const Keys& ks, uint64_t obs_base, uint32_t pair_idx, uint32_t stream_tag,
-        double* u_e, double* u_o) noexcept {
-        const __m256i m0 = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(PHILOX_M0)));
-        const __m256i m1 = _mm256_set1_epi64x(static_cast<int64_t>(static_cast<uint64_t>(PHILOX_M1)));
-        const __m256i c23 = _mm256_set1_epi64x(static_cast<int64_t>(
-            (static_cast<uint64_t>(stream_tag) << 32) | static_cast<uint64_t>(pair_idx)));
-        const __m256i one_bits = _mm256_set1_epi64x(0x3FF0000000000000ULL);
-        const __m256d offset = _mm256_set1_pd(1.0 - 0x1.0p-53);
+    // Words 0 and 1 (in a) or 2 and 3 (in b) of the blocks of four paths, the lower one in the lower half.
+    using Words = __m256i;
 
-        for (size_t i = 0; i < tile; i += 8) {
-            const uint64_t o = obs_base + i;
-            __m256i a0 = _mm256_set_epi64x(o + 3, o + 2, o + 1, o + 0);
-            __m256i a1 = _mm256_set_epi64x(o + 7, o + 6, o + 5, o + 4);
-            __m256i b0 = c23;
-            __m256i b1 = c23;
-
+    static void philox(const Keys& keys, uint64_t path, uint32_t block, uint32_t stream, Words* a, Words* b) noexcept {
+        const __m256i m0 = integer(PHILOX_M0), m1 = integer(PHILOX_M1);
+        const __m256i counter = integer((static_cast<uint64_t>(stream) << 32) | block);
+        // Eight paths at a time: one register alone would wait for the latency of the multiplications.
+        for (size_t i = 0; i < tile / 4; i += 2) {
+            const __m256i first = integer(path + 4 * i);
+            __m256i a0 = _mm256_add_epi64(first, _mm256_set_epi64x(3, 2, 1, 0));
+            __m256i a1 = _mm256_add_epi64(first, _mm256_set_epi64x(7, 6, 5, 4));
+            __m256i b0 = counter, b1 = counter;
             for (int r = 0; r < 10; ++r) {
-                const __m256i k0 = ks.rk0[r];
-                const __m256i k1 = ks.rk1[r];
-                const __m256i p0_0 = _mm256_mul_epu32(a0, m0);
-                const __m256i p1_0 = _mm256_mul_epu32(b0, m1);
-                const __m256i p0_1 = _mm256_mul_epu32(a1, m0);
-                const __m256i p1_1 = _mm256_mul_epu32(b1, m1);
-                const __m256i ah0 = _mm256_xor_si256(_mm256_srli_epi64(a0, 32), k0);
-                const __m256i bh0 = _mm256_xor_si256(_mm256_srli_epi64(b0, 32), k1);
-                const __m256i ah1 = _mm256_xor_si256(_mm256_srli_epi64(a1, 32), k0);
-                const __m256i bh1 = _mm256_xor_si256(_mm256_srli_epi64(b1, 32), k1);
-                a0 = _mm256_xor_si256(_mm256_shuffle_epi32(p1_0, 0xB1), ah0);
-                b0 = _mm256_xor_si256(_mm256_shuffle_epi32(p0_0, 0xB1), bh0);
-                a1 = _mm256_xor_si256(_mm256_shuffle_epi32(p1_1, 0xB1), ah1);
-                b1 = _mm256_xor_si256(_mm256_shuffle_epi32(p0_1, 0xB1), bh1);
+                const __m256i p0 = _mm256_mul_epu32(a0, m0), q0 = _mm256_mul_epu32(b0, m1);
+                const __m256i p1 = _mm256_mul_epu32(a1, m0), q1 = _mm256_mul_epu32(b1, m1);
+                a0 = mix(q0, a0, keys.rk0[r]);
+                b0 = mix(p0, b0, keys.rk1[r]);
+                a1 = mix(q1, a1, keys.rk0[r]);
+                b1 = mix(p1, b1, keys.rk1[r]);
             }
-
-            _mm256_store_pd(u_e + i,     _mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(_mm256_srli_epi64(a0, 12), one_bits)), offset));
-            _mm256_store_pd(u_e + i + 4, _mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(_mm256_srli_epi64(a1, 12), one_bits)), offset));
-            _mm256_store_pd(u_o + i,     _mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(_mm256_srli_epi64(b0, 12), one_bits)), offset));
-            _mm256_store_pd(u_o + i + 4, _mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(_mm256_srli_epi64(b1, 12), one_bits)), offset));
+            a[i] = a0;
+            a[i + 1] = a1;
+            b[i] = b0;
+            b[i + 1] = b1;
         }
+    }
+    // Lower half: high word of the product ^ upper half of x ^ key. Upper half: low word of the product.
+    static __m256i mix(__m256i product, __m256i x, __m256i key) noexcept {
+        return _mm256_xor_si256(_mm256_shuffle_epi32(product, 0xB1), _mm256_xor_si256(_mm256_srli_epi64(x, 32), key));
+    }
+
+    // The arguments of box_muller. An integer below 2^52 written into the fraction of 2^52 gives the
+    // double 2^52 + integer. The shifts leave twice the last 31 bits of the high word; the lowest bit
+    // is then set, whatever the low word left there.
+    static void uniforms(Words w, Vec& word, Vec& angle, Vec& sign) noexcept {
+        const __m256i high = integer(0x4330000000000000ULL);
+        word.v = _mm256_sub_pd(_mm256_castsi256_pd(_mm256_blend_epi32(w, high, 0xAA)), _mm256_set1_pd(0x1p52 - 0.5));
+        const __m256i odd = integer(0x4330000000000001ULL);
+        const __m256i rest = _mm256_or_si256(_mm256_srli_epi64(_mm256_slli_epi64(w, 1), 32), odd);
+        angle.v = _mm256_sub_pd(_mm256_castsi256_pd(rest), _mm256_set1_pd(0x1p52 + 0x1p31));
+        const __m256i top = _mm256_and_si256(w, integer(0x8000000000000000ULL));
+        sign.v = _mm256_or_pd(_mm256_castsi256_pd(top), _mm256_set1_pd(1.0));
     }
 
     // Tiled 64-lane Wichura AS241: central rational with Montgomery paired vdivpd,

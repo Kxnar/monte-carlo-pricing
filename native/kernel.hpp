@@ -15,6 +15,9 @@ namespace mcpricing {
 
 constexpr size_t CHUNK = 512;  // most observations handed to a kernel in one call
 
+// Largest normal the generator can return: sqrt(-2 log(2^-33)) = 6.764, from its smallest uniform.
+constexpr double LARGEST_NORMAL = 6.77;
+
 constexpr uint32_t STREAM_PRODUCTION = 0;
 constexpr uint32_t STREAM_PILOT = 1;
 
@@ -27,7 +30,7 @@ struct Schedule {
     const double* drift;     // (r - q - sigma^2 / 2) dt_j
     const double* vol;       // sigma sqrt(dt_j)
     const double* level;     // exp((r - q - sigma^2 / 2) t_j)
-    bool reciprocal_safe;    // exp(-x) may be computed as 1 / exp(x) without overflow
+    bool small_steps;        // no simulated log-return can exceed 1/2 in size
 };
 
 // Which random numbers a kernel call uses: observations first, first + 1, ... of one stream.
@@ -49,6 +52,8 @@ struct Kernel {
     // The same from supplied standard normals, shape (n, fixings).
     void (*both_from_normals)(const Schedule&, const double* normals, size_t n,
                               double* arithmetic, double* geometric);
+    // The normals behind the paths, shape (n, fixings).
+    void (*normals)(const Draws&, size_t n, size_t fixings, double* out);
     void (*inverse_normal)(const double* u, double* z, size_t n);
     // Profiling: a sum over uniforms (0), normals (1) or exponentials (2).
     double (*stage)(int stage, size_t paths, size_t fixings);

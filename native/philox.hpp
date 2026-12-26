@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <cstring>
 
 // Philox4x32-10 of Salmon, Moraes, Dror and Shaw (SC11, 2011), constants as in Random123.
 // Unnamed namespace: every unit compiles its own copy, see kernel.hpp.
@@ -27,15 +26,6 @@ inline PhiloxBlock philox4x32_10(PhiloxBlock x, uint32_t k0, uint32_t k1) noexce
         k1 += PHILOX_W1;
     }
     return x;
-}
-
-// (k + 1/2) 2^-52 with k the top 52 bits of the pair: in (0, 1) and symmetric about 1/2.
-inline double uniform(uint32_t low, uint32_t high) noexcept {
-    const uint64_t word = (static_cast<uint64_t>(high) << 32) | low;
-    const uint64_t bits = 0x3FF0000000000000ULL | (word >> 12);
-    double d;
-    std::memcpy(&d, &bits, sizeof d);
-    return d - (1.0 - 0x1p-53);
 }
 
 }  // namespace

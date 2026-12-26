@@ -101,6 +101,14 @@ py::tuple payoffs_from_shocks(double spot, double rate, double dividend, double 
     return py::make_tuple(arithmetic, geometric);
 }
 
+Array normals(uint64_t seed, uint64_t first_obs, size_t n, size_t fixings, uint32_t stream, const std::string& backend) {
+    const Kernel& kernel = find_kernel(backend);
+    if (n > CHUNK) throw std::invalid_argument("Ask for one chunk at a time.");
+    Array out(std::vector<py::ssize_t>{static_cast<py::ssize_t>(n), static_cast<py::ssize_t>(fixings)});
+    kernel.normals(Draws{seed, first_obs, stream}, n, fixings, out.mutable_data());
+    return out;
+}
+
 Array inv_norm_cdf(const Array& u, const std::string& backend) {
     const Kernel& kernel = find_kernel(backend);
     Array z(std::vector<py::ssize_t>(u.shape(), u.shape() + u.ndim()));
@@ -151,6 +159,8 @@ PYBIND11_MODULE(_native, m) {
     m.def("payoffs_from_shocks", &payoffs_from_shocks, "Discounted arithmetic and geometric puts, path by path",
           arg("spot"), arg("rate"), arg("dividend"), arg("volatility"), arg("strike"), arg("maturity"),
           arg("fixing_times"), arg("shocks"), arg("backend") = "auto");
+    m.def("normals", &normals, "The normals behind the simulated paths",
+          arg("seed"), arg("first_obs"), arg("paths"), arg("fixings"), arg("stream") = 0, arg("backend") = "auto");
     m.def("inv_norm_cdf", &inv_norm_cdf, arg("u"), arg("backend") = "auto");
     m.def("philox4x32_10", [](uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t k0, uint32_t k1) {
         const PhiloxBlock r = philox4x32_10({{c0, c1, c2, c3}}, k0, k1);

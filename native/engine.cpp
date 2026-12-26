@@ -18,18 +18,16 @@ namespace mcpricing {
 Contract::Contract(double spot, double rate, double dividend, double volatility, double strike, double maturity,
                    const std::vector<double>& fixing_times) {
     const double slope = rate - dividend - 0.5 * volatility * volatility;
-    double previous = 0.0, largest = 0.0;
+    double previous = 0.0, largest_step = 0.0;
     for (const double t : fixing_times) {
         drift.push_back(slope * (t - previous));
         vol.push_back(volatility * std::sqrt(t - previous));
         level.push_back(std::exp(slope * t));
-        largest = std::max(largest, std::fabs(slope * t));
+        largest_step = std::max(largest_step, std::fabs(drift.back()) + LARGEST_NORMAL * vol.back());
         previous = t;
     }
-    // Normals from 52-bit uniforms stay below 8.3 in size, so |log| < 300 and 249 here.
-    const bool safe = largest < 300.0 && volatility * std::sqrt(maturity) < 30.0;
     schedule = {fixing_times.size(), spot, strike, std::exp(-rate * maturity),
-                drift.data(), vol.data(), level.data(), safe};
+                drift.data(), vol.data(), level.data(), largest_step <= 0.5};
 }
 
 void Moments::merge(const Moments& other) noexcept {

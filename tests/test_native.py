@@ -226,15 +226,20 @@ class NativeKernelTests(unittest.TestCase):
                 self.assertAlmostEqual(se_c, est1.standard_error, places=12)
 
     def test_observations_use_the_documented_counters(self):
-        # Rebuild every observation from single Philox blocks: counter (path, fixing pair, stream), key seed.
-        seed, nd = (7 << 32) | 5, statistics.NormalDist()
+        # Rebuild every normal from single Philox blocks: counter (path, block of four fixings, stream), key seed.
+        # Words 0 and 1 give two normals by the method of Box and Muller, words 2 and 3 the next two.
+        seed = (7 << 32) | 5
 
         def normals(path, fixings, stream):
-            words = []
-            for pair in range((fixings + 1) // 2):
-                words += native._ext.philox4x32_10(path & 0xFFFFFFFF, path >> 32, pair, stream, seed & 0xFFFFFFFF, seed >> 32)
-            return [nd.inv_cdf((((high << 32 | low) >> 12) + 0.5) * 2.0**-52)
-                    for low, high in zip(words[:2 * fixings:2], words[1:2 * fixings:2])]
+            z = []
+            for block in range((fixings + 3) // 4):
+                words = native._ext.philox4x32_10(path & 0xFFFFFFFF, path >> 32, block, stream,
+                                                  seed & 0xFFFFFFFF, seed >> 32)
+                for low, high in (words[:2], words[2:]):
+                    radius = math.sqrt(-2 * math.log((low + 0.5) * 2.0**-32)) * (-1 if high >> 31 else 1)
+                    angle = math.pi * (((high & 0x7FFFFFFF) + 0.5) * 2.0**-31 - 0.5)
+                    z += [radius * math.cos(angle), radius * math.sin(angle)]
+            return z[:fixings]
 
         n = 70                                              # one full tile and part of a second
         for contract in (self.monthly, AsianPut(100.0, (0.3, 0.5, 1.0), 1.0), AsianPut(100.0, (1.0,), 1.0)):
@@ -243,6 +248,8 @@ class NativeKernelTests(unittest.TestCase):
                 with self.subTest(fixings=m, backend=backend):
                     for first in (0, 2**32 - 33, 2**40 + 1):    # the second run crosses the 32-bit boundary
                         shocks = np.array([normals(first + i, m, 0) for i in range(n)])
+                        np.testing.assert_allclose(native._ext.normals(seed, first, n, m, 0, backend), shocks,
+                                                   rtol=0, atol=1e-12)
                         up, _ = native.payoffs_from_shocks(self.model, contract, shocks)
                         down, _ = native.payoffs_from_shocks(self.model, contract, -shocks)
                         for method, values in (("iid", up), ("antithetic", 0.5 * (up + down))):
@@ -257,6 +264,29 @@ class NativeKernelTests(unittest.TestCase):
                     covariance = np.cov(x, y)
                     fit = native._ext.fit_control(*parameters(self.model, contract), n, seed, backend=backend)
                     np.testing.assert_allclose(fit[1:], (covariance[1, 1], covariance[0, 1]), rtol=1e-11)
+
+    def test_normals_have_the_right_moments(self):
+        # The grid of 2^32 radii makes E[Z^2] too small by log(2) / 2^33 = 8.1e-11, far below any sampling error.
+        z = np.concatenate([native._ext.normals(12, 512 * i, 512, 40) for i in range(400)])
+        n = z.size
+        for power, exact, variance in ((1, 0, 1), (2, 1, 2), (3, 0, 15), (4, 3, 96), (6, 15, 10170)):
+            self.assertLess(abs(np.mean(z**power) - exact), 4.5 * math.sqrt(variance / n), power)
+        correlation = z.T @ z / len(z) - np.eye(40)
+        self.assertLess(np.abs(correlation).max(), 5 * math.sqrt(2 / len(z)))
+        self.assertLess(np.abs(z).max(), 6.77)
+
+    def test_large_steps(self):
+        # Steps above 1/2 use the exponential of a running sum instead of a running product.
+        for volatility in (0.9, 3.0, 12.0):
+            model = replace(self.model, volatility=volatility)
+            shocks = native._ext.normals(3, 0, 500, 12)
+            up, geometric = native.payoffs_from_shocks(model, self.monthly, shocks)
+            down, _ = native.payoffs_from_shocks(model, self.monthly, -shocks)
+            for backend in backends():
+                for method, values in (("iid", up), ("antithetic", 0.5 * (up + down)), ("geometric_cv", up - geometric)):
+                    paths = 1000 if method == "antithetic" else 500
+                    mean = raw_price(model, self.monthly, paths, 3, method=method, coefficient=1.0, backend=backend)[0]
+                    self.assertAlmostEqual(mean, values.mean(), delta=1e-11)
 
     def test_a_run_can_be_split(self):
         # Two halves of the stream, merged by hand, are the whole run: no observation is lost or used twice.
