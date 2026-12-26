@@ -16,7 +16,8 @@ of order L. The gains are therefore of order R^2, R^3 and R^4 with the single ra
 
 For an Asian option E[V] is proportional to L = O(sigma^2 T), so these are the powers 1, 3/2 and 2 of
 1 / (sigma^2 T). They need the forwards to differ by less than the noise; otherwise V has a part that
-does not shrink with it.
+does not shrink with it. The expansion itself needs a band narrower than the noise of log G. It says
+nothing about R < 1, where the split can be worse than plain Monte Carlo, and such cases are refused.
 
 The constants are averages over normals. Given log G, V is a quadratic form in normals, so its moments
 follow from its cumulants. Under Heston this holds given the variance path, and the averages are taken
@@ -86,8 +87,10 @@ def _gains(averages):
     control, shared, noise = put2-put**2, put_gap-put*gap, gap2-gap**2
     total = control-2*shared+noise                                       # Var of the arithmetic put
     left = noise-shared**2/control
-    return (float(math.sqrt(centre2-centre**2)/spread),
-            np.array([total/left, total/(remainder2-remainder**2), total/(smoothed2-remainder**2)]))
+    ratio = float(math.sqrt(centre2-centre**2)/spread)
+    if ratio < 1:
+        raise ValueError("The two averages differ by more than their common noise; the leading order does not apply.")
+    return ratio, np.array([total/left, total/(remainder2-remainder**2), total/(smoothed2-remainder**2)])
 
 
 def predicted_gains(model, contract, *, n_paths=65536, seed=0, groups=16):

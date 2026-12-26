@@ -82,9 +82,12 @@ class PredictedGainTests(unittest.TestCase):
             self.assertLess(correlated.standard_errors[i], .05*expected.gains[i])
         self.assertLess(correlated.gains[2], .8*expected.gains[2])
 
-    def test_one_fixing_is_refused(self):
-        with self.assertRaises(ValueError):
-            predicted_gains(GBM(), AsianPut(100., (1.,), 1.))
+    def test_refusals(self):
+        # One fixing: the two puts are the same. Then forwards that differ by far more than the noise.
+        for model, contract in ((GBM(), AsianPut(100., (1.,), 1.)),
+                                (GBM(volatility=.01, rate=.2), AsianPut(170., tuple(5*t for t in MONTHLY), 5.))):
+            with self.assertRaises(ValueError):
+                predicted_gains(model, contract)
 
 
 if __name__ == "__main__":

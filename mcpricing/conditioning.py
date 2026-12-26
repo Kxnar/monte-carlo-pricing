@@ -153,6 +153,40 @@ def heston_known_part(model, contract, *, tolerance=1e-9):
     return math.exp(-model.rate*contract.maturity)*integral
 
 
+def _band(spot, strike, means, sds, normals, tolerance=1e-7):
+    """Where the remainder of each path is nonzero, along the direction of log G.
+
+    Returns (live, alpha, beta, s, centre, low, top, dead) in the notation of smoothed_remainder, with
+    prices in units of the strike: log(S_j / K) = alpha + beta x, low = x_A, top = x_G. ``live`` holds
+    the indices of the paths these arrays describe. A path whose variance stays at zero has no
+    direction left, and G is known. ``dead`` is None or the indices of those paths and their log(S_j / S_0).
+    """
+    m = len(means)
+    weights = (np.arange(m, 0, -1)/m)[:, None]
+    s = np.sqrt(np.sum((weights*sds)**2, axis=0))
+    centre = np.sum(weights*means, axis=0)+math.log(spot/strike)       # M - log K
+    # Beyond 38 standard deviations the normal density is below 1e-313.
+    flat = np.abs(centre) > 38*s
+    live, dead = np.flatnonzero(~flat), None
+    if len(live) < len(s):
+        dead = np.flatnonzero(flat), np.cumsum(means[:, flat]+sds[:, flat]*normals[:, flat], axis=0)
+        means, sds, normals, s, centre = means[:, live], sds[:, live], normals[:, live], s[live], centre[live]
+    if not len(live):
+        return live, None, None, s, centre, None, None, dead
+    direction = weights*sds/s
+    alpha = np.cumsum(means+sds*(normals-direction*np.sum(direction*normals, axis=0)), axis=0)+math.log(spot/strike)
+    beta = np.cumsum(sds*direction, axis=0)
+    top = -centre/s
+    low = top.copy()
+    for _ in range(50):
+        stocks = np.exp(alpha+beta*low)                                 # S_j / K
+        average = stocks.mean(axis=0)
+        low -= np.log(average)*average/(beta*stocks).mean(axis=0)
+        if np.max(average) < 1+tolerance:
+            return live, alpha, beta, s, centre, low, top, dead
+    raise ArithmeticError("Newton's method for the edge of the band did not converge.")
+
+
 def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7):
     """E[(A - K)^+ 1{G < K}] given everything but the direction of log G, undiscounted.
 
@@ -170,35 +204,13 @@ def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7):
     integral over [x_A, x_G] uses six Gauss-Legendre nodes: the interval is short
     and the integrand analytic.
     """
-    m = len(means)
-    weights = (np.arange(m, 0, -1)/m)[:, None]
-    s = np.sqrt(np.sum((weights*sds)**2, axis=0))
-    centre = np.sum(weights*means, axis=0)+math.log(spot/strike)       # M - log K
-    # A path whose variance stays at zero has no direction left: G is known.
-    # Beyond 38 standard deviations the normal density is below 1e-313.
+    live, alpha, beta, _, _, low, top, dead = _band(spot, strike, means, sds, normals, tolerance)
     values = np.zeros(means.shape[1])
-    flat = np.abs(centre) > 38*s
-    if np.any(flat):
-        logs = np.cumsum(means[:, flat]+sds[:, flat]*normals[:, flat], axis=0)
+    if dead is not None:
+        flat, logs = dead
         values[flat] = remainder(strike, spot*np.exp(logs).mean(axis=0), spot*np.exp(logs.mean(axis=0)))
-    live = np.flatnonzero(~flat)
     if not len(live):
         return values
-    if len(live) < len(s):
-        means, sds, normals, s, centre = means[:, live], sds[:, live], normals[:, live], s[live], centre[live]
-    direction = weights*sds/s
-    alpha = np.cumsum(means+sds*(normals-direction*np.sum(direction*normals, axis=0)), axis=0)+math.log(spot/strike)
-    beta = np.cumsum(sds*direction, axis=0)
-    top = -centre/s
-    low = top.copy()
-    for _ in range(50):
-        stocks = np.exp(alpha+beta*low)                                 # S_j / K
-        average = stocks.mean(axis=0)
-        low -= np.log(average)*average/(beta*stocks).mean(axis=0)
-        if np.max(average) < 1+tolerance:
-            break
-    else:
-        raise ArithmeticError("Newton's method for the edge of the band did not converge.")
     half = 0.5*(top-low)
     total = 0.0
     for node, weight in zip(NODES, WEIGHTS):
