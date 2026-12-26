@@ -1,6 +1,6 @@
 {
-  "case": "gbm",
-  "command": "benchmarks/split_study.py law --output ../runs/split-v1",
+  "case": "C",
+  "command": "benchmarks/split_study.py law --cases B C --output runs/split-law-v2",
   "contract": {
     "fixing_times": [
       0.08333333333333333,
@@ -21,7 +21,7 @@
   },
   "environment": {
     "blas": "{\n  \"Compilers\": {\n    \"c\": {\n      \"name\": \"msvc\",\n      \"linker\": \"link\",\n      \"version\": \"19.44.35229\",\n      \"commands\": \"cl\"\n    },\n    \"cython\": {\n      \"name\": \"cython\",\n      \"linker\": \"cython\",\n      \"version\": \"3.3.0\",\n      \"commands\": \"cython\"\n    },\n    \"c++\": {\n      \"name\": \"msvc\",\n      \"linker\": \"link\",\n      \"version\": \"19.44.35229\",\n      \"commands\": \"cl\"\n    }\n  },\n  \"Machine Information\": {\n    \"host\": {\n      \"cpu\": \"x86_64\",\n      \"family\": \"x86_64\",\n      \"endian\": \"little\",\n      \"system\": \"windows\"\n    },\n    \"build\": {\n      \"cpu\": \"x86_64\",\n      \"family\": \"x86_64\",\n      \"endian\": \"little\",\n      \"system\": \"windows\"\n    }\n  },\n  \"Build Dependencies\": {\n    \"blas\": {\n      \"name\": \"scipy-openblas\",\n      \"found\": true,\n      \"version\": \"0.3.34.106.0\",\n      \"detection method\": \"pkgconfig\",\n      \"include directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\",\n      \"lib directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\",\n      \"openblas configuration\": \"OpenBLAS 0.3.34.106.0  USE64BITINT DYNAMIC_ARCH NO_AFFINITY Haswell MAX_THREADS=24\",\n      \"pc file directory\": \"D:/a/numpy-release/numpy-release/.openblas\"\n    },\n    \"lapack\": {\n      \"name\": \"scipy-openblas\",\n      \"found\": true,\n      \"version\": \"0.3.34.106.0\",\n      \"detection method\": \"pkgconfig\",\n      \"include directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\",\n      \"lib directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\",\n      \"openblas configuration\": \"OpenBLAS 0.3.34.106.0  USE64BITINT DYNAMIC_ARCH NO_AFFINITY Haswell MAX_THREADS=24\",\n      \"pc file directory\": \"D:/a/numpy-release/numpy-release/.openblas\"\n    }\n  },\n  \"Python Information\": {\n    \"path\": \"C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\build-env-d_u7wnpv\\\\Scripts\\\\python.exe\",\n    \"version\": \"3.14\"\n  },\n  \"SIMD Extensions\": {\n    \"baseline\": [\n      \"X86_V2\"\n    ],\n    \"found\": [\n      \"X86_V3\"\n    ]\n  }\n}\n",
-    "git_commit": "ba79000cc2a81a120ee09a634c3128f96fe5b769",
+    "git_commit": "eb5d73178c1b853a696408867cf57f88d1dd1daa",
     "git_status": "",
     "machine": "AMD64",
     "os": "Windows-11-10.0.26300-SP0",
@@ -32,8 +32,8 @@
       "README.md": "911acfdf48b4bdb944fccb044dc7cfe05a9f3743c8c5697cda5049ebfd472f9c",
       "docs/EUROPEAN.md": "9e943e852ec06b727a706a2f3d006438c2e932d1230f4eb6d8647aba2fe7a4fd",
       "docs/PROVENANCE.md": "f7d596c45b3fa85776054575a3ab2f13f22426aaf0a1b37c20ff06a6537ca48a",
-      "docs/REFERENCE_PRICES.md": "e47d776c2dcbfb5630dd1c6fc6ef00d01e666490ebe827f8df334583cdfa73e4",
-      "docs/SPLIT_ESTIMATOR.md": "71c4336e9f775de90aaca78d3d8068a959eb7fb4190ab8890fd545138c40f57e",
+      "docs/REFERENCE_PRICES.md": "8cd4d373ed021793800443bdfdd3599c7862a266bf3e0b95eb777552d190820c",
+      "docs/SPLIT_ESTIMATOR.md": "876456009ec1098403e4487dc92a20b4ef009ffd491d6ad826829310be2336a4",
       "docs/WALKTHROUGH.md": "1d76aeae8abbe695fdce932abd4d401cfb279f00bbaa6491d20e798c4ba609d7",
       "docs/WORKBENCH.md": "099a955b8eb233c36f63198a43f8c10ea11f8f28271e2cad7d60c11c069f0825",
       "docs/portfolio_design.md": "72c7d0055c03e0bde4c31be8094f0539550c06496dce21f367ff6682159e1a5d",
@@ -46,10 +46,10 @@
       "mcpricing/asian.py": "50480e3b5e2bd8d74d7b4f1ca93c6eb7c633cd1e9df2c7f6961c369545d5e939",
       "mcpricing/benchmark.py": "d0ef8e70a8a66b4e4e55670e63ab62dc06213b3bf8efac59cab48bb54d2526f3",
       "mcpricing/conditioning.py": "d5630bdeba1b5ef042aefbb9871ccd56ed0fd00cdea6e3d35ed7ffbe20ee035c",
-      "mcpricing/convolution.py": "e9565a15fea762c8179a45069c2aeec8a38a0b66f60668a3fa3c28d576664e4b",
+      "mcpricing/convolution.py": "a2194e40589b045cad335d75b63bfff2f36b8d0e6cf2b6d99ccd318ccac74ee4",
       "mcpricing/estimators.py": "06cc150f7ae82d80056f9d48f592970fa3f811e3b235771b701e9ba81e15cf73",
       "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
-      "mcpricing/heston.py": "38e8b188a048fdb22bb0c67a7aa6a7d1c6945c3290e56bba9e63c83dec0a596d",
+      "mcpricing/heston.py": "c2815dbcfbcade0b4cb055a2dc104a26dd952fb2003eb9e956326d382f49395c",
       "mcpricing/heston_asian_reference.py": "3f1150f3353266f04d7522886982b4106a32e1b813d1d81b030f8e2ff4b75b3f",
       "mcpricing/heston_paths.py": "d49dcef7d7d294251e1f251295ff444b34fa7205f0e3c2e6199d5eb7829be60c",
       "mcpricing/mlmc.py": "bfb61cc5e56618a65e91700c843bd6e778ed2f01c0681cc8ab43e62723bce1e7",
@@ -74,9 +74,9 @@
       "tests/test_asian.py": "24f628cf784e6ec0e3d84d3f3a263e232bb92d92d71e22296c2bcf0e66852234",
       "tests/test_benchmark.py": "33e633b1a676bc12a29ce4b26ae47bf9e1dbba66f598664fdb3d6bdfa02f1a4d",
       "tests/test_conditioning.py": "378615260380e2dd9876b5490a6674c0921a2265c5a6e514308c4f8e102f08ce",
-      "tests/test_convolution.py": "668b6ef14f693dfaef9f84338ad3d8e9b0aa553bfaa685fa657f7bb5dddc3440",
+      "tests/test_convolution.py": "97086e9bb475ac4667a3f27b2d813a6fdfa062c7f3897f52be4f7d2429673ce5",
       "tests/test_estimators.py": "531f695d4ef768b29a4c23c0aa44455bcb63d26daedcfc2282767ea16757097e",
-      "tests/test_heston.py": "d8da9ae5ee656b559604f10e7889623c47643cd703da11bb68745ccb82dc274d",
+      "tests/test_heston.py": "35fadb2195d1e73cbbc39bcee46916b9544a347ee628e7a426fdde7f07d48716",
       "tests/test_heston_asian_reference.py": "e500dd68d0ae1db69980dc62815d241eae5f08e76bf5a2abe5bf270ffd8055d5",
       "tests/test_heston_paths.py": "ddbc176a95ce363a90e694175a83a614fca8c14d2e6cc77be759801a75deb8f3",
       "tests/test_mlmc.py": "e02fd1a9371c7f5340aea1539726a3b4fbd21e8d4e7e4fd5442d7292a514ee10",
@@ -98,7 +98,7 @@
       "VECLIB_MAXIMUM_THREADS": null
     },
     "timing_policy": "perf_counter wall time; production excludes tuning, references and traced-memory passes",
-    "utc": "2026-12-25T20:44:27.974363+00:00",
+    "utc": "2026-12-25T21:05:55.394387+00:00",
     "versions": {
       "QuantLib": "1.43",
       "numpy": "2.5.4",
@@ -114,124 +114,125 @@
   "root_seed": 20261228,
   "rows": [
     {
-      "predicted": [
-        23163.77978741279,
-        7575594.088472651,
-        2109121284.6632268
-      ],
+      "model": {
+        "scale": 0.00390625,
+        "theta": 0.00015625,
+        "v0": 0.00015625,
+        "xi": 0.0625
+      },
       "simulated": [
-        23411.45469204073,
-        7392674.307320896,
-        2093916076.0125892
+        26069.790199712614,
+        372037577.5826256,
+        363414901433.27747
       ],
       "simulated_error": [
-        97.29776827606672,
-        454389.6652909748,
-        25325987.89513582
+        856.2508168331776,
+        122526929.28996362,
+        6854596664.767158
       ],
-      "volatility": 0.05
+      "total_variance": 0.00015625
     },
     {
-      "predicted": [
-        5765.254456867406,
-        909827.993410352,
-        126592879.75497094
-      ],
+      "model": {
+        "scale": 0.015625,
+        "theta": 0.000625,
+        "v0": 0.000625,
+        "xi": 0.125
+      },
       "simulated": [
-        5839.730181814841,
-        888167.1250603534,
-        126553137.79839206
+        7246.152487784833,
+        45935719.52960636,
+        24777706375.273357
       ],
       "simulated_error": [
-        21.05827932654101,
-        40519.45126649427,
-        1505410.9902302348
+        163.4640140517977,
+        56830587.46518866,
+        397216834.8978711
       ],
-      "volatility": 0.1
+      "total_variance": 0.000625
     },
     {
-      "predicted": [
-        1426.8746927402328,
-        105113.44779809169,
-        7311562.83101338
-      ],
+      "model": {
+        "scale": 0.0625,
+        "theta": 0.0025,
+        "v0": 0.0025,
+        "xi": 0.25
+      },
       "simulated": [
-        1468.1283955845292,
-        105660.14043997586,
-        7361261.546190362
+        2115.9103673260984,
+        9736911.218918389,
+        1655140970.2541761
       ],
       "simulated_error": [
-        4.933472295166308,
-        3066.8913072864225,
-        77439.23834144876
+        48.30576072928481,
+        1984871.8262398792,
+        27361042.26077902
       ],
-      "volatility": 0.2
+      "total_variance": 0.0025
     },
     {
-      "predicted": [
-        347.427630924015,
-        11276.307545319094,
-        393332.56595733843
-      ],
+      "model": {
+        "scale": 0.25,
+        "theta": 0.01,
+        "v0": 0.01,
+        "xi": 0.5
+      },
       "simulated": [
-        367.9002813655371,
-        10548.259384679111,
-        390042.6958541729
+        674.3674692909456,
+        1136471.8999011759,
+        132887266.8451059
       ],
       "simulated_error": [
-        1.3526847991529596,
-        236.9173793720918,
-        4133.650044088359
+        10.808370022966029,
+        183042.98963495658,
+        2606020.9440914146
       ],
-      "volatility": 0.4
+      "total_variance": 0.01
     },
     {
-      "predicted": [
-        149.425979394136,
-        2884.7014097478836,
-        67586.66736378465
-      ],
+      "model": {
+        "scale": 1.0,
+        "theta": 0.04,
+        "v0": 0.04,
+        "xi": 1.0
+      },
       "simulated": [
-        161.37256037555798,
-        2839.4943145925795,
-        64364.31878079723
+        258.3149203643649,
+        165874.80908539428,
+        11434032.979203785
       ],
       "simulated_error": [
-        0.6036000879764992,
-        53.52531029133547,
-        804.7480555160723
+        2.206147061900379,
+        11268.19176807234,
+        240306.53156644877
       ],
-      "volatility": 0.6
+      "total_variance": 0.04
     },
     {
-      "predicted": [
-        81.00920127294458,
-        1057.0321354313069,
-        18807.55129717928
-      ],
+      "model": {
+        "scale": 4.0,
+        "theta": 0.16,
+        "v0": 0.16,
+        "xi": 2.0
+      },
       "simulated": [
-        88.15135084472291,
-        1018.7469577999683,
-        17268.698012164252
+        122.49450920754325,
+        38089.89339702986,
+        1052867.5424621606
       ],
       "simulated_error": [
-        0.3132694559480571,
-        16.635443622684225,
-        211.36866937651283
+        0.8411099386678709,
+        2217.30624684826,
+        32595.13225462678
       ],
-      "volatility": 0.8
+      "total_variance": 0.16
     }
   ],
   "slopes": {
-    "predicted": [
-      -1.0184921193024907,
-      -1.597936661010184,
-      -2.0947105588458936
-    ],
     "simulated": [
-      -1.0040245363889326,
-      -1.600894083439653,
-      -2.1068721949559928
+      -0.7821042702880665,
+      -1.3386828285058472,
+      -1.8409689651754901
     ]
   },
   "stage": "law"

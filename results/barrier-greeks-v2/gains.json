@@ -1,0 +1,21 @@
+{
+  "created_utc": "2026-12-25T21:06:39.922223+00:00",
+  "command": [
+    "benchmarks/barrier_followup.py",
+    "gains"
+  ],
+  "commit": "ff44c1c9edd78919dc778e3340dfadd32d951e66",
+  "modified_sources": [],
+  "source_sha256": {
+    "mcpricing/barrier.py": "f3f303e6d0183e7f1dea3ef2ccd539d2f5e826147c89859925a56dc02cbc0d20",
+    "mcpricing/qmc.py": "1d7483069e4d8740244103d93347db783ffeafe5a64bf694c3a1753c304b4771",
+    "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
+    "benchmarks/barrier_followup.py": "722618a9bf28c8fc26fee23a7d9b4fbff2302a5a0891ff1fc072254bcc9b65ca"
+  },
+  "python": "3.14.6",
+  "numpy": "2.5.4",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "processor": "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
+  "threads": "1",
+  "paths": 4096
+}

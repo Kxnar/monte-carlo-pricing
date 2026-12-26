@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from heston_reference import CASES
 from mcpricing import heston_paths
 from mcpricing.mlmc import level_rates, level_statistics
-from mcpricing.workbench_common import environment_metadata, stable_seed, write_json
+from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
 PATHS, LEVELS = 2**15, 5                       # 1 to 16 steps per fixing interval
 VARIANTS = ("quadratic", "monotone", "switch-1", "exact")
@@ -97,7 +97,7 @@ def main():
                                 variances=[float(s.variance[0]) for s in statistics[1:]]))
             print(case, variant, f"beta {beta.value:.2f} ({beta.error:.2f})",
                   *(f"{v:.2e}" for v in results[-1]["variances"]), flush=True)
-    write_json(args.output, dict(paths=PATHS, strike=100., results=results, command=" ".join(sys.argv),
+    write_json(args.output, dict(paths=PATHS, strike=100., results=results, command=recorded_command(),
                                  environment=environment_metadata()))
 
 

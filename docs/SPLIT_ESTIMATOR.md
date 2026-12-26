@@ -62,24 +62,28 @@ Divided into the variance of the payoff, which is of order `(σ√T)²`, these g
 
 $$\frac1{\sigma^2T},\qquad \frac1{(\sigma^2T)^{3/2}},\qquad \frac1{(\sigma^2T)^2}.$$
 
-`predicted_gains` computes the constants. There is nothing to fit. Here is the at-the-money case with twelve monthly fixings, one year and no interest (`results/split-v1/law-gbm.json`, 2^20 paths per row, jackknife standard errors):
+`predicted_gains` computes the constants. There is nothing to fit. Here is the at-the-money case with twelve monthly fixings, one year and no interest ([`results/scaling-law-v1`](../results/scaling-law-v1/FINDINGS.md), 2^20 paths per row, jackknife standard errors):
 
 | Volatility | Control, predicted | simulated | Split, predicted | simulated | Smoothed, predicted | simulated |
 |---:|---:|---:|---:|---:|---:|---:|
-| 5% | 23,160 | 23,410 (97) | 7,576,000 | 7,400,000 (450,000) | 2,109,000,000 | 2,090,000,000 (25,000,000) |
-| 10% | 5,765 | 5,840 (21) | 909,800 | 890,000 (41,000) | 126,600,000 | 127,000,000 (1,500,000) |
-| 20% | 1,427 | 1,468 (4.9) | 105,100 | 106,000 (3,100) | 7,312,000 | 7,360,000 (77,000) |
-| 40% | 347 | 368 (1.4) | 11,280 | 10,500 (240) | 393,300 | 390,000 (4,100) |
-| 60% | 149 | 161 (0.6) | 2,885 | 2,840 (54) | 67,590 | 64,400 (800) |
-| 80% | 81.01 | 88.2 (0.31) | 1,057 | 1,020 (17) | 18,810 | 17,300 (210) |
+| 5% | 23,160 | 23,230 (94) | 7,576,000 | 7,700,000 (400,000) | 2,109,000,000 | 2,090,000,000 (26,000,000) |
+| 10% | 5,765 | 5,860 (19) | 909,800 | 870,000 (36,000) | 126,600,000 | 126,000,000 (1,300,000) |
+| 20% | 1,427 | 1,469 (6.3) | 105,100 | 105,000 (3,200) | 7,312,000 | 7,430,000 (76,000) |
+| 40% | 347 | 366 (1.2) | 11,280 | 10,800 (280) | 393,300 | 387,000 (4,200) |
+| 60% | 149 | 161 (0.58) | 2,885 | 2,840 (47) | 67,590 | 64,800 (710) |
+| 80% | 81.01 | 89.3 (0.27) | 1,057 | 1,010 (17) | 18,810 | 17,300 (220) |
 
-![Predicted and simulated gains](../results/split-v1/law.svg)
+![Predicted and simulated gains](../results/scaling-law-v1/law.svg)
 
-The prediction drops terms of higher order in `σ√T`. It is off by at most 9%, at 80% volatility. The calculation also covers strikes away from the money, uneven dates, interest and dividends. On the five contracts of the workbench, at one strike each, it is within 17% of the simulated gain for the control, 7% for the split and 11% for the smoothed split.
+The prediction drops terms of higher order in `σ√T`. It is off by at most 10%, at 80% volatility. The calculation also covers strikes away from the money, uneven dates, interest and dividends. On the five contracts of the workbench, at one strike each, it is within 17% of the simulated gain for the control, 7% for the split and 11% for the smoothed split.
 
 The powers themselves need the carry `(r - q)T` to be small against `σ√T`. With a fixed carry and a falling volatility, the forward prices at the fixings differ by more than the noise does. The gap between the averages then has a part that does not shrink, and the gains grow more slowly than the powers say. `predicted_gains` includes this.
 
-I derived these orders here. A second derivation, made without sight of the code, gave the same orders and constants. A short literature search did not turn them up, but they may well be known. The argument is for GBM. Under Heston the variance of the path is itself random, so the moments of `V` are larger and the gains smaller, most of all far out of the money.
+I derived these orders here. A second derivation, made without sight of the code, gave the same orders and constants. A short literature search did not turn them up, but they may well be known.
+
+**Under Heston.** Multiply `v_0` and `θ` by `λ` and `ξ` by `√λ`. The equation for `v` is then solved by `λ` times the old variance path, so every log-return has a random part of order `√λ`, and `V` is of order `λ`. The steps above go through with `λ` in the place of `σ²T`, provided the moments of `V` they use are finite. The powers are the same. The constants are not: they now contain moments of the random total variance, and there is no closed formula for them here.
+
+The simulations agree, but the approach can be slow. For the smoothed split in case B, the slope is between -1.97 and -2.08 over a factor of 1,024 in variance. In case C, with correlation -0.9 and a very volatile variance, the slopes reach -0.92 and -1.94 only at the smallest sizes. At its actual size the control's gain there falls with a power between -0.5 and -0.7, so it fades more slowly than the law says.
 
 ## 5. What is unbiased, and for what
 

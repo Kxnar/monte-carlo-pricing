@@ -33,13 +33,15 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def path_seconds(timing):
-    return {(r["scheme"], r["coupled"], r["level"]): r["seconds"][1] for r in timing["per_path"]}
+def path_seconds(timing, clock):
+    """Seconds per path by (scheme, coupled, level): median wall-clock or mean CPU time."""
+    pick = (lambda r: r["seconds"][1]) if clock == "wall" else (lambda r: r["cpu_seconds"])
+    return {(r["scheme"], r["coupled"], r["level"]): pick(r) for r in timing["per_path"]}
 
 
-def pilot_seconds(timing, scheme):
+def pilot_seconds(timing, scheme, clock):
     """One pilot serves every strike, control set and target of a case and scheme."""
-    per_path, n = path_seconds(timing), PILOT_PATHS[timing["case"]]
+    per_path, n = path_seconds(timing, clock), PILOT_PATHS[timing["case"]]
     return COEFFICIENT_PATHS*per_path[scheme, False, 0]+n*sum(per_path[scheme, bool(l), l] for l in range(LEVELS))
 
 
@@ -50,14 +52,16 @@ def speed(study):
         for r in timing["per_path"]:
             grids = (2**r["level"], 2**(r["level"]-1)) if r["coupled"] else (2**r["level"],)
             low, middle, high = r["seconds"]
+            steps = fixings*steps_per_path(grids, r["scheme"])
             yield dict(case=timing["case"], scheme=r["scheme"], coupled=r["coupled"], steps_per_fixing=grids[0],
                        path_seconds_quartile_1=low, path_seconds_median=middle, path_seconds_quartile_3=high,
-                       nanoseconds_per_variance_step=1e9*middle/(fixings*steps_per_path(grids, r["scheme"])))
+                       path_cpu_seconds=r["cpu_seconds"], nanoseconds_per_variance_step=1e9*middle/steps,
+                       cpu_nanoseconds_per_variance_step=1e9*r["cpu_seconds"]/steps)
 
 
-def plan_seconds(timing, scheme, single, plan):
-    """Median seconds for the plan's paths: sum of N_l times the time per path on level l."""
-    per_path = path_seconds(timing)
+def plan_seconds(timing, scheme, single, plan, clock):
+    """Seconds for the plan's paths: sum of N_l times the time per path on level l."""
+    per_path = path_seconds(timing, clock)
     return sum(n*per_path[scheme, bool(l) and not single, l] for l, n in enumerate(plan["samples"]) if n)
 
 
@@ -71,8 +75,10 @@ def summary(study):
             row = dict(case=case, strike=r["strike"], scheme=scheme, controls=control,
                        levels="single" if single else "multi", target=r["target"], finest_steps=2**plan["finest"],
                        bias_target_met=plan["met"], paths=sum(plan["samples"]), variance_steps=plan["predicted_cost"],
-                       seconds=plan_seconds(timing, scheme, single, plan) if timing else "",
-                       pilot_seconds=pilot_seconds(timing, scheme) if timing else "", status=r["status"], runs=r["runs"], rmse="", rmse_over_target="", mean_error="",
+                       seconds=plan_seconds(timing, scheme, single, plan, "wall") if timing else "",
+                       cpu_seconds=plan_seconds(timing, scheme, single, plan, "cpu") if timing else "",
+                       pilot_seconds=pilot_seconds(timing, scheme, "wall") if timing else "",
+                       pilot_cpu_seconds=pilot_seconds(timing, scheme, "cpu") if timing else "", status=r["status"], runs=r["runs"], rmse="", rmse_over_target="", mean_error="",
                        missed="", missed_beyond_noise="", interval_coverage="")
             if r["runs"]:
                 errors = np.array(r["values"])-truths[r["strike"]]

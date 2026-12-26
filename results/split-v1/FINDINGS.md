@@ -2,19 +2,25 @@
 
 An Asian put is split into a part whose mean is known exactly and a small remainder that is simulated ([derivation](../../docs/SPLIT_ESTIMATOR.md)). This study asks four questions. How much noise does each step remove? Can that be predicted? Is the result biased? Can its error bar be trusted?
 
-    python benchmarks/split_study.py law --output results/split-v1        (then variance, band, bias, coverage)
+    python benchmarks/split_study.py variance --output results/split-v1   (then band, bias, coverage)
     python benchmarks/split_study.py table --output results/split-v1      (prints every table)
     python benchmarks/split_figures.py --split results/split-v1
 
 The 19 contracts are the five Black-Scholes cases of the workbench with more than one fixing and the four Heston cases of [heston-reference-v1](../heston-reference-v1/FINDINGS.md) at every strike. All were fixed before the first run. Errors are measured against the deterministic prices of this repository.
 
-## 1. The gains follow the predicted powers
+## 1. The gains can be predicted
 
-![Predicted and simulated gains](law.svg)
+`predicted_gains` computes the three gains under Black-Scholes from the contract alone, with nothing fitted. [scaling-law-v1](../scaling-law-v1/FINDINGS.md) tests it at the money over a range of volatilities. The five contracts here are a harder test, because they have interest, dividends, uneven dates and strikes away from the money:
 
-At the money under Black-Scholes, the fitted slopes against `σ²T` are -1.00 for the geometric control, -1.60 for the split and -2.11 for the smoothed split. The prediction gives -1.02, -1.60 and -2.09 over the same range, and tends to -1, -3/2 and -2 as `σ²T` falls. The predicted gains themselves, with nothing fitted, are within 9% of the simulated ones from 5% to 80% volatility.
+| Case | geometric, predicted | geometric, simulated | split, predicted | split, simulated | smooth, predicted | smooth, simulated |
+|---|---|---:|---:|---:|---:|---:|
+| monthly-K80 | 90.54 | 109 (1.5) | 873 | 830 (32) | 225,100 | 240,000 (2,600) |
+| monthly-K100 | 1,479 | 1,514 (5.9) | 91,020 | 90,000 (2,900) | 6,311,000 | 6,220,000 (59,000) |
+| monthly-K120 | 2,065 | 2,132 (6.4) | 72,710 | 68,000 (2,300) | 9,698,000 | 9,280,000 (65,000) |
+| stress-52 | 132 | 144 (0.44) | 2,657 | 2,640 (45) | 61,670 | 58,500 (580) |
+| irregular | 343 | 398 (1.4) | 10,750 | 10,300 (210) | 312,700 | 283,000 (3,300) |
 
-The five workbench contracts are a harder test, because they have interest, dividends, uneven dates and strikes away from the money. Predictions there are within 17% for the control, 7% for the split and 11% for the smoothed split.
+The predictions are within 17% for the control, 7% for the split and 11% for the smoothed split.
 
 ## 2. Variance per path
 
@@ -44,7 +50,7 @@ Times less variance per path than plain Monte Carlo, with jackknife standard err
 | D | 120 | 92 (1) | 194 (2.8) | 2,600 (130) | 36,000 (1,800) | 600 |
 | D | 140 | 121 (1.2) | 303 (4.4) | 2,610 (72) | 74,000 (1,700) | 109 |
 
-The column "three" uses the geometric put, `G` and `A` as controls. Cost per path is not included here; [frontier-v1](../frontier-v1/FINDINGS.md) measures time.
+The column "three" uses the geometric put, `G` and `A` as controls. Cost per path is not included; `benchmarks/frontier.py` measures time.
 
 The gains are smallest in case D, which runs for ten years, and at low strikes.
 
@@ -107,15 +113,13 @@ The exact scheme samples the variance at the dates exactly but still replaces it
 
 ## Limits
 
-- The law was run twice. The first run had only the control, and averaged variance ratios over groups, which is biased when the tails are heavy. The recorded run pools the variances.
-- Nothing here is a timing. See [frontier-v1](../frontier-v1/FINDINGS.md).
-- The scaling law is derived and tested under Black-Scholes only.
+- Nothing here is a timing.
 - Coverage used 1,000 repeats, so each entry has a standard error of about 0.7 points near 95%, and more lower down.
 - Case D has fewer paths, and with a standard error of up to 6e-4 it would hide a bias of that size.
 
 ## Files
 
-`law-gbm.json`, and one file per case for `variance-*`, `band-*`, `bias-*` and `coverage-*`. Each records its seed, command, commit, package versions and source hashes. Variance, bias and coverage ran at commit `6c29b52`, the law at `ba79000` and the band at `15d4d65`. The estimators did not change between them beyond a shorter Newton iteration and a faster integral for the known part. On the same paths, old and new code agree to 1e-12 on the known parts and to rounding error on the remainders. The coverage files leave out the 1,000 single estimates to save space; the seed reproduces them.
+One file per case for `variance-*`, `band-*`, `bias-*` and `coverage-*`. Each records its seed, command, commit, package versions and source hashes. Variance, bias and coverage ran at commit `6c29b52` and the band at `15d4d65`. The estimators did not change between them beyond a shorter Newton iteration and a faster integral for the known part. On the same paths, old and new code agree to 1e-12 on the known parts and to rounding error on the remainders. The coverage files leave out the 1,000 single estimates to save space; the seed reproduces them.
 
 ## Coverage in full
 
