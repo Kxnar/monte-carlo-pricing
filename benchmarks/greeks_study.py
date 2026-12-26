@@ -1,6 +1,6 @@
 """Do the gains of the control, the split and the smoothed split survive differentiation?
 
-    python benchmarks/greeks_study.py variance --output results/split-greeks-v1     (also: law, accuracy, repeat, coverage)
+    python benchmarks/greeks_study.py variance --output results/split-greeks-v1     (also: law, accuracy, repeat, again, coverage)
     python benchmarks/greeks_study.py report --output results/split-greeks-v1       (tables and gains.svg)
 
 Price, delta, gamma and vega (a relative change of all volatilities) of an arithmetic Asian put, by
@@ -19,6 +19,7 @@ A gain is the variance of plain over that of the method, per path. Stages:
                1 and 4 variance steps between fixings, to separate the time-stepping bias from the rest
     repeat     400 fresh samples of 16,384 paths for each GBM contract, whose references are exact:
                the z-scores should have mean 0 and mean square 1 (added after accuracy had been seen)
+    again      case B, strike 80, 4 steps with 8 new seeds: accuracy had z = -2.8 and -3.2 there (added later)
     coverage   95% normal intervals of smooth at 1,024 and 4,096 paths, 2,000 repeats (500 in case D)
 
 One file per stage and case; finished files are skipped.
@@ -161,6 +162,18 @@ def repeat(name, samples=400, n=2**14):
                 beyond=np.mean(np.abs(z) > 1.96, axis=0))
 
 
+def again(name, seeds=8):
+    _, model, contract = problems("again", name)[0]
+    [(reference, _), *_] = references(model, [contract], name)
+    runs = [price_with_greeks(model, contract, n_paths=2**20, seed=stable_seed(ROOT_SEED, "again", name, i), steps=4)
+            for i in range(seeds)]
+    off = np.array([[getattr(e, g) for g in GREEKS] for e in runs])-reference
+    errors = np.array([e.standard_errors for e in runs])
+    pooled = off.mean(axis=0)/np.sqrt(np.sum(errors**2, axis=0))*seeds
+    print("again", name, np.round(off/errors, 2).tolist(), pooled.round(2).tolist(), flush=True)
+    return dict(greeks=GREEKS, paths=2**20, strike=contract.strike, steps=4, z=off/errors, pooled=pooled)
+
+
 def coverage(name):
     """How often the 95% interval holds the mean of a long run: the time-stepping bias is not the subject here."""
     rows = []
@@ -185,7 +198,7 @@ def report(folder):
     load = lambda stage, name: json.loads((folder/f"{stage}-{name}.json").read_text(encoding="utf-8"))
     laws = {name: load("law", name)["rows"] for name in LAWS}
     contracts = {name: load("variance", name)["rows"] for name in CASES}
-    cell = lambda x, e: f"{float(f'{x:.3g}'):,.4g} ({100*e/x:.0f}%)"
+    cell = lambda x, e: f"{float(f'{x:.3g}'):,.4g} ({100*e/x:.0f}%)" if x > 1e-9 else "none"     # an infinite variance
     for title, data in (("Law", laws), ("Contracts", contracts)):
         print(f"\n{title}: gain (standard error)\n\n| case | label | R | "
               + " | ".join(f"{g}, {m}" for g in GREEKS for m in METHODS)+" |\n|---|---|"+"---:|"*13)
@@ -213,6 +226,9 @@ def report(folder):
         r = load("repeat", name)
         print(f"{name}: "+"; ".join(f"{g} {a:+.2f}, {b:.2f}, {100*c:.1f}%"
                                     for g, a, b, c in zip(GREEKS, r["mean"], r["mean_square"], r["beyond"])))
+    r = load("again", "B")
+    print(f"\nCase B, strike 80, 4 steps, {len(r['z'])} new seeds: z of the pooled estimate "
+          +", ".join(f"{g} {z:+.2f}" for g, z in zip(GREEKS, r["pooled"])))
     held = [(name, r["strike"], r["coverage"]) for name in CASES for r in load("coverage", name)["rows"]]
     print("\nCoverage of 95% intervals, % \n\n| case | strike | "+" | ".join(f"{g}, {n}" for n in SIZES for g in GREEKS)+" |\n|---|"+"---:|"*9)
     for name, strike, c in held:
@@ -225,8 +241,9 @@ def report(folder):
     for i, (axis, greek) in enumerate(zip(axes, GREEKS)):
         for k, (method, power) in enumerate(zip(("geometric", "split", "smooth"), ((2, 3, 4) if greek == "price" else (1, 3, 4)))):
             colour, marker, _ = LINES[method]
-            axis.loglog(ends, np.exp(np.mean(np.log(y[:, i, k]/x**power)))*ends**power, color=colour, lw=1.5, ls="--")
-            axis.loglog(x, y[:, i, k], marker, color=colour, ms=5.5, markeredgecolor="white", markeredgewidth=.8)
+            seen = y[:, i, k] > 1e-2                                    # split: vega in case C has none, see the table
+            axis.loglog(ends, np.exp(np.mean(np.log((y[:, i, k]/x**power)[seen])))*ends**power, color=colour, lw=1.5, ls="--")
+            axis.loglog(x[seen], y[seen, i, k], marker, color=colour, ms=5.5, markeredgecolor="white", markeredgewidth=.8)
         axis.set_title(greek, loc="left", fontsize=10, color="#191919")
         axis.set_xlabel("R")
         axis.minorticks_off()
@@ -235,7 +252,8 @@ def report(folder):
 
 
 STAGES = {"law": (lambda name: variance(name, "law"), tuple(LAWS)), "variance": (variance, CASES),
-          "accuracy": (accuracy, CASES), "repeat": (repeat, tuple(GBM_CASES)), "coverage": (coverage, CASES)}
+          "accuracy": (accuracy, CASES), "repeat": (repeat, tuple(GBM_CASES)),
+          "again": (again, ("B",)), "coverage": (coverage, CASES)}
 
 
 def main():

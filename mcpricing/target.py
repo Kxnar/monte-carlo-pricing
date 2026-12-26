@@ -8,6 +8,7 @@ The method follows from the error measurements in results/frontier-v1:
 
 The simulation takes one variance step per month, or one per fixing if those are closer. In the cases of
 results/split-v1 that leaves a bias of up to about 1e-5 on a spot of 100, so smaller errors go to the recursion.
+Its default settings are good to about 1e-6 in the hardest one-year case (C); it does not aim for ``error``.
 
 The number of paths comes from a pilot, and the estimate from fresh paths. Extending one run until
 its own standard error looks small enough would favour samples that happen to look calm.
