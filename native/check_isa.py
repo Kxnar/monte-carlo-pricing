@@ -23,6 +23,7 @@ import platform
 import re
 import subprocess
 import sys
+import sysconfig
 import tempfile
 
 UNITS = ("engine", "kernel_scalar", "kernel_avx2", "bindings")
@@ -91,10 +92,22 @@ def avx_by_origin(extension, link_map):
                    for address, name in rows if VEX.match(name) and name not in NOT_VEX)
 
 
+def print_defaults():
+    """Whether the compiler, alone and with the flags of Python and the environment, would use AVX unasked."""
+    compiler = (os.environ.get("CXX") or sysconfig.get_config_var("CXX") or "c++").split()
+    flags = [flag for source in (sysconfig.get_config_var("CFLAGS"), os.environ.get("CFLAGS"), os.environ.get("CXXFLAGS"))
+             for flag in (source or "").split() if flag.startswith("-m")]
+    for name, extra in (("compiler alone", []), (f"with inherited flags {flags}", flags)):
+        macros = run(*compiler, *extra, "-dM", "-E", "-x", "c++", os.devnull)
+        print(f"AVX by default, {name}:", "yes" if "__AVX__" in macros else "no")
+
+
 def main():
     if platform.machine().lower() not in ("x86_64", "amd64"):
         print("Not an x86-64 machine: there is no AVX2 unit.")
         return 0
+    if not MSVC:
+        print_defaults()
     with tempfile.TemporaryDirectory() as folder:
         objects, extension, link_map = build(Path(folder), "--reverse" in sys.argv[1:])
         symbols = external_symbols(objects["kernel_avx2"])

@@ -35,6 +35,8 @@ class OptionalBuildExt(build_ext):
         # /GL- undoes the /GL of setuptools: with it the linker, not the compiler, would generate
         # the code, and the object files could not be checked for stray AVX2 instructions.
         base_flags = ["/O2", "/std:c++17", "/EHsc", "/GL-"] if is_msvc else ["-O3", "-std=c++17"]
+        if _is_x86_64() and not is_msvc:
+            base_flags.append("-march=x86-64")      # the default of the compiler or of Python's flags may include AVX
         avx2_flags = ["/arch:AVX2"] if is_msvc else ["-mavx2", "-mfma"]
 
         compile_all = self.compiler.compile
