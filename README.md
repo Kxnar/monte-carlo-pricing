@@ -4,9 +4,11 @@
 
 For small volatility, the geometric control, split and smoothed split reduce variance per path by factors of order `h⁻²`, `h⁻³` and `h⁻⁴`, where `h = σ√T`. This assumes fixed relative fixing dates and that log moneyness and carry shrink at least as fast as `h`. The predictions retain volatility-dependent terms. Using the limiting constants alone missed by up to 94%.
 
-**Two ways the error estimate can fail under Heston**
+## Where error estimates fail
 
-- **Time steps.** In case C at the money, the textbook control’s monthly time-step bias had a root mean square of **0.000759**, about **7.6 times** the 0.0001 target. No number of paths can reach that target with these steps and pilot slopes. A [40.6-million-path check](results/frontier-v1/FINDINGS.md) missed by 9.4 sampling standard errors.
+[Heston case C](results/heston-reference-v1/FINDINGS.md) has a spot price of 100, monthly fixings and a highly variable variance process.
+
+- **Time steps.** In case C at the money, the textbook control’s monthly time-step bias had a root mean square of **0.000759**, about **7.6 times** the 0.0001 target. Adding paths cannot reach that target with these monthly steps and pilot slopes. A [40.6-million-path check](results/frontier-v1/FINDINGS.md) missed by 9.4 sampling standard errors.
 - **Rare events.** At strike 80 in case C, nominal 95% intervals for the smoothed split covered the reference in **75.4%** of 2,048 independent trials with 256 paths. With 4,096 paths, coverage rose to 91.6%. [Interval checks](results/split-v1/FINDINGS.md)
 
 ## Accuracy and time
@@ -22,13 +24,14 @@ These are fixed budgets. A [paired benchmark](benchmarks/matched_accuracy.py) us
 
 ## Try it
 
-From the checkout, in a Python 3.10+ virtual environment, run the example and rebuild the table of times from the recorded data.
+From the checkout in a Python 3.10+ virtual environment, run the example, rebuild the timing table and verify the Heston findings.
 
 ```sh
 python -m pip install '.[reference]'
 python examples/asian_under_heston.py
 mcpricing asian --strike 100 --error 0.0001
 python benchmarks/frontier.py targets --output results/frontier-v1
+python benchmarks/heston_diagnostics.py
 ```
 
 The example prices one Heston put four ways. The command estimates the price and Greeks. `--error` targets the **sampling standard error of the price**. It cannot guarantee the error of an individual price or Greek.

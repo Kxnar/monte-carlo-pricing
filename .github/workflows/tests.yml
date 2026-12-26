@@ -78,3 +78,5 @@ jobs:
       - run: mcpricing asian-price --paths 2000
       - run: mcpricing portfolio-demo --paths 2000 --pilot-paths 1000
       - run: python examples/asian_under_heston.py
+      - name: Reproduce monthly Heston bias and interval coverage
+        run: python benchmarks/heston_diagnostics.py

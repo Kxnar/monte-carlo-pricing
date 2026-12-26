@@ -45,7 +45,9 @@ In C-100 the projection called for 40,632,049 paths to reach 0.0001. A check at 
 
 For a fixed pilot slope β, the residual bias equals the monthly arithmetic put error minus β times the monthly geometric put error. The two errors in C-100 were approximately −0.011632 and −0.011789 when the monthly transition was integrated numerically. Across the 128 recorded pilot seeds, β ranged from 0.9161 to 0.9278. The resulting bias ranged from −0.000832 to −0.000693. Its root mean square was 0.000759, about 7.6 times the 0.0001 target. No number of evaluation paths reaches that target with these monthly steps and pilot slopes.
 
-To repeat this single diagnostic with the recorded seed scheme, run from the repository root. It is separate from the timing grid.
+The [independent diagnostic](../../benchmarks/heston_diagnostics.py) replays the pilot slopes and subtracts the split bias from the control bias. The unknown arithmetic mean cancels, leaving the change in the known part minus β times the change in the geometric put. Its RMS is 0.000759. The split bias in this case was below 0.000001 on two refined grids. Run `python benchmarks/heston_diagnostics.py` to verify the difference and the coverage counts.
+
+To repeat the single large-budget check with the recorded seed scheme, run from the repository root. It is separate from the timing grid.
 
 ```sh
 python -c "import sys; sys.path.insert(0, 'benchmarks'); from frontier import estimate; print(estimate('C-100', 'geometric', 40632049, 734)[:2])"

@@ -64,7 +64,11 @@ The remainder is zero unless `G < K < A`. If no simulated path lands in that ban
 
 What counts is the expected number of paths in the band, not the number of paths. Below ten, a nominal 95% interval never held more than 85.2% of the time. In case C at strike 120 only one path in 9,500 reaches the band, and the interval holds 2% of the time with 256 paths and 61% with 16,384. With 54 or more it held 92.7% to 95.4% of the time. With 49, one contract still reached only 88.7%.
 
-Smoothing gives every path a positive value and removes most of the problem. From 4,096 paths upwards its intervals hold 92.8% to 96.9% of the time in the 14 contracts tested at that size. With 256 paths they hold between 73% and 94%, and nine of the 19 contracts are below 90%. The weakest is case C at strike 80, with 73% at 256 paths and 84% at 1,024. There a few paths with a high variance carry the remainder, and its kurtosis is about 2,500.
+**An independent check of Heston C at strike 80 found 75.4% coverage for nominal 95% intervals with smoothing at 256 paths** (1,544 of 2,048 trials). At 4,096 paths, coverage was 91.6% (1,875 of 2,048). A few paths with high variance carry much of the remainder. Its kurtosis is about 2,500.
+
+The [check](../../benchmarks/heston_diagnostics.py) draws fresh monthly variance paths and integrates the conditional remainder by differences of normal CDFs. Each trial uses the first 256 paths of the same 4,096 draws for its smaller budget. Run `python benchmarks/heston_diagnostics.py` with SciPy to reproduce both counts.
+
+The original grid below used 1,000 trials and six-node quadrature. It found 73.2% and 92.8% at those same budgets. At 256 paths, nine of the 19 contracts had coverage below 90%. Neither grid supports a blanket 95% coverage claim.
 
 ## 4. Bias from the time step
 
