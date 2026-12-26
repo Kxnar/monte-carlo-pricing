@@ -139,11 +139,14 @@ class PortfolioTests(unittest.TestCase):
             with self.assertRaises(ValueError): price_portfolio(self.model,self.contracts,n,72)
 
     def test_demo_report_schema_and_overwrite_refusal(self):
-        from examples.portfolio_risk_demo import run_evaluation
         from mcpricing.workbench_common import TRIAL_FIELDS
         import json
+        import sys
         import tempfile
         from pathlib import Path
+        # The example lives outside the wheel. Keep the installed package first under -I.
+        with patch.object(sys, "path", [*sys.path, str(Path(__file__).resolve().parents[1])]):
+            from examples.portfolio_risk_demo import run_evaluation
         result=run_evaluation(output=None,model=self.model,contracts=self.contracts,quantities=(1,-2,3),
                               n_paths=258,pilot_paths=129,pilot_seed=73,evaluation_seed=74,block_size=32,
                               spot_bumps=(.001,),volatility_bumps=(.001,))

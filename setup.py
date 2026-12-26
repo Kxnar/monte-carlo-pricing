@@ -35,13 +35,19 @@ class OptionalBuildExt(build_ext):
         # /GL- undoes the /GL of setuptools: with it the linker, not the compiler, would generate
         # the code, and the object files could not be checked for stray AVX2 instructions.
         base_flags = ["/O2", "/std:c++17", "/EHsc", "/GL-"] if is_msvc else ["-O3", "-std=c++17"]
-        if _is_x86_64() and not is_msvc:
-            base_flags.append("-march=x86-64")      # the default of the compiler or of Python's flags may include AVX
+        if not is_msvc and _is_x86_64():
+            # The compiler's default target can already include AVX2. Keep the dispatcher
+            # and scalar path usable before the CPU check, even on those build hosts.
+            base_flags += ["-march=x86-64", "-mno-avx"]
         avx2_flags = ["/arch:AVX2"] if is_msvc else ["-mavx2", "-mfma"]
 
         compile_all = self.compiler.compile
 
         def compile_with_avx2_unit(sources, *args, extra_postargs=None, **kwargs):
+            # setuptools sorts Extension.sources before calling compile. Set the
+            # link order here so check_isa.py --reverse really puts AVX2 first.
+            sources = sorted(sources, key=lambda s: Path(s).name == "kernel_avx2.cpp",
+                             reverse=bool(os.environ.get("MCPRICING_AVX2_FIRST")))
             objects = []
             for source in sources:
                 flags = avx2_flags if Path(source).name == "kernel_avx2.cpp" else []
@@ -72,8 +78,7 @@ def _native_extensions() -> list[Extension]:
     sources = ["native/engine.cpp", "native/kernel_scalar.cpp", "native/bindings.cpp"]
     define_macros: list[tuple[str, str | None]] = []
     if _is_x86_64() and os.path.exists("native/kernel_avx2.cpp"):
-        # Last, unless native/check_isa.py asks for the order in which a mistake would show.
-        sources.insert(0 if os.environ.get("MCPRICING_AVX2_FIRST") else len(sources), "native/kernel_avx2.cpp")
+        sources.append("native/kernel_avx2.cpp")
         define_macros.append(("MCPRICING_HAS_AVX2_TU", "1"))
     else:
         define_macros.append(("MCPRICING_HAS_AVX2_TU", "0"))
