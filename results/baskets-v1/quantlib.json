@@ -1,0 +1,944 @@
+{
+  "command": "benchmarks/basket_report.py quantlib --output baskets-v1",
+  "environment": {
+    "blas": "{\n  \"Compilers\": {\n    \"c\": {\n      \"name\": \"msvc\",\n      \"linker\": \"link\",\n      \"version\": \"19.44.35229\",\n      \"commands\": \"cl\"\n    },\n    \"cython\": {\n      \"name\": \"cython\",\n      \"linker\": \"cython\",\n      \"version\": \"3.3.0\",\n      \"commands\": \"cython\"\n    },\n    \"c++\": {\n      \"name\": \"msvc\",\n      \"linker\": \"link\",\n      \"version\": \"19.44.35229\",\n      \"commands\": \"cl\"\n    }\n  },\n  \"Machine Information\": {\n    \"host\": {\n      \"cpu\": \"x86_64\",\n      \"family\": \"x86_64\",\n      \"endian\": \"little\",\n      \"system\": \"windows\"\n    },\n    \"build\": {\n      \"cpu\": \"x86_64\",\n      \"family\": \"x86_64\",\n      \"endian\": \"little\",\n      \"system\": \"windows\"\n    }\n  },\n  \"Build Dependencies\": {\n    \"blas\": {\n      \"name\": \"scipy-openblas\",\n      \"found\": true,\n      \"version\": \"0.3.34.106.0\",\n      \"detection method\": \"pkgconfig\",\n      \"include directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\",\n      \"lib directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\",\n      \"openblas configuration\": \"OpenBLAS 0.3.34.106.0  USE64BITINT DYNAMIC_ARCH NO_AFFINITY Haswell MAX_THREADS=24\",\n      \"pc file directory\": \"D:/a/numpy-release/numpy-release/.openblas\"\n    },\n    \"lapack\": {\n      \"name\": \"scipy-openblas\",\n      \"found\": true,\n      \"version\": \"0.3.34.106.0\",\n      \"detection method\": \"pkgconfig\",\n      \"include directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/include\",\n      \"lib directory\": \"C:/Users/runneradmin/AppData/Local/Temp/cibw-run-x7xez3kh/cp314-win_amd64/build/venv/Lib/site-packages/scipy_openblas64/lib\",\n      \"openblas configuration\": \"OpenBLAS 0.3.34.106.0  USE64BITINT DYNAMIC_ARCH NO_AFFINITY Haswell MAX_THREADS=24\",\n      \"pc file directory\": \"D:/a/numpy-release/numpy-release/.openblas\"\n    }\n  },\n  \"Python Information\": {\n    \"path\": \"C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\build-env-d_u7wnpv\\\\Scripts\\\\python.exe\",\n    \"version\": \"3.14\"\n  },\n  \"SIMD Extensions\": {\n    \"baseline\": [\n      \"X86_V2\"\n    ],\n    \"found\": [\n      \"X86_V3\"\n    ]\n  }\n}\n",
+    "git_commit": "87d39f4985be6274eb2dfbde211f6bddd4cec7e6",
+    "git_status": "",
+    "machine": "AMD64",
+    "os": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
+    "python": "3.14.6",
+    "source_hashes": {
+      ".github/workflows/tests.yml": "328b936f3a1a012a8ae2f60418b692e35ba23143cb4eff6e50e1649821ac5540",
+      "README.md": "1d651a77f67c1977fd6f917bb7777b5238e48e5beb2a1f4a27ff1510f0350a69",
+      "docs/BARRIER_GREEKS.md": "627e0015a6f04e0de2b4323ea2291d6ccf3ddffbf8f83534f93dcd738eb06398",
+      "docs/EUROPEAN.md": "9e943e852ec06b727a706a2f3d006438c2e932d1230f4eb6d8647aba2fe7a4fd",
+      "docs/PROVENANCE.md": "f7d596c45b3fa85776054575a3ab2f13f22426aaf0a1b37c20ff06a6537ca48a",
+      "docs/REFERENCE_PRICES.md": "8cd4d373ed021793800443bdfdd3599c7862a266bf3e0b95eb777552d190820c",
+      "docs/SPLIT_ESTIMATOR.md": "93b15f71cd52385f549b9a160b4c307c6ab0e3afaa79ff6c70314cfe3fb63dd6",
+      "docs/WALKTHROUGH.md": "1d76aeae8abbe695fdce932abd4d401cfb279f00bbaa6491d20e798c4ba609d7",
+      "docs/WORKBENCH.md": "099a955b8eb233c36f63198a43f8c10ea11f8f28271e2cad7d60c11c069f0825",
+      "docs/notes/baskets.md": "13ea4ea1fb2043c10391c1bece7e31da5dc1de3ce6c54769f36d247223ecc187",
+      "docs/portfolio_design.md": "72c7d0055c03e0bde4c31be8094f0539550c06496dce21f367ff6682159e1a5d",
+      "docs/reuse_design.md": "a5d55cb93721d492b1f59354801b16d9a750eca02a7f1b870e8a622fdf52dbc6",
+      "examples/asian_under_heston.py": "f94e773636dfce6dad334faab7b0ebb24b2577170f06b421a976f625a351ecdb",
+      "examples/first_experiment.py": "c4eb3274564f631e4c884fffae6d09df6d60159d1fa980a7ade4844ca7b9bdce",
+      "examples/portfolio_risk_demo.py": "2c6307728e492ad289fa6de9f2a36198e9ee4ffa8e3d57b7a9bdb5054784b205",
+      "mcpricing/__init__.py": "4412de593ed959c5a8bab7ef9335c18e5cebe9d020e3f270716e28e12e246fa7",
+      "mcpricing/__main__.py": "fb67256f0b435a92d9695bb3acf0a3719769b139ffd8aceaaf9c52324d4f0868",
+      "mcpricing/asian.py": "50480e3b5e2bd8d74d7b4f1ca93c6eb7c633cd1e9df2c7f6961c369545d5e939",
+      "mcpricing/barrier.py": "f3f303e6d0183e7f1dea3ef2ccd539d2f5e826147c89859925a56dc02cbc0d20",
+      "mcpricing/basket_reference.py": "0a541435f62cae88969ed62abb344c6a63d4ac9ef09c102f6be571137a1e67dd",
+      "mcpricing/benchmark.py": "d0ef8e70a8a66b4e4e55670e63ab62dc06213b3bf8efac59cab48bb54d2526f3",
+      "mcpricing/conditioning.py": "013d4520cdd0ffc220a33c2770f788b3f3146cd038d4c2627b3f772d3d8f9cea",
+      "mcpricing/convolution.py": "a2194e40589b045cad335d75b63bfff2f36b8d0e6cf2b6d99ccd318ccac74ee4",
+      "mcpricing/estimators.py": "06cc150f7ae82d80056f9d48f592970fa3f811e3b235771b701e9ba81e15cf73",
+      "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
+      "mcpricing/heston.py": "c2815dbcfbcade0b4cb055a2dc104a26dd952fb2003eb9e956326d382f49395c",
+      "mcpricing/heston_asian_reference.py": "53700ba0bce85ee5ab3dd920b4ec57f60cf52d9e78e4ceb130307482aec43b5a",
+      "mcpricing/heston_paths.py": "d49dcef7d7d294251e1f251295ff444b34fa7205f0e3c2e6199d5eb7829be60c",
+      "mcpricing/lognormal_average.py": "7f39d6ad72913232247d210d4d17be95b0f2f0b825374ad5f2849a29f760be2a",
+      "mcpricing/mlmc.py": "bfb61cc5e56618a65e91700c843bd6e778ed2f01c0681cc8ab43e62723bce1e7",
+      "mcpricing/model.py": "7ab299d0ba42ffff0ebfd2ae22bb5d94ff02959161c1f3c60bb54fa92f68304b",
+      "mcpricing/portfolio.py": "f02295db1084dea19ac714159f7e1b672a39052b0e9672b20fa3c0bce6d730ea",
+      "mcpricing/qmc.py": "1d7483069e4d8740244103d93347db783ffeafe5a64bf694c3a1753c304b4771",
+      "mcpricing/quadrature.py": "bcfed07a373d2075166a9d2dc6bbb7ecd55775903ee7f3dcd2a737e6e6350ec9",
+      "mcpricing/references.py": "5ba52076bdd11f22ff26a55cefb768b072d8d8dcba85fe38c5ecdc49d3305ed6",
+      "mcpricing/report.py": "facf2b2c0f1bc2fcadb61a6a6775e10e0edbcb679997157b1c9ebfb45d547e43",
+      "mcpricing/reuse.py": "ea4d334f88762b2e8f5881430303a20cb1eea64b95cb5b5f91016649d560606a",
+      "mcpricing/scaling.py": "568d883ad02573246470cad0cf8864a353a0d2c732a4238cda4cc3731f15a5f4",
+      "mcpricing/scenarios.py": "49763e6e0abcc2fb989bf677ca8e78f6801610718ecd102f19db45f6f4e4239f",
+      "mcpricing/smooth_qmc.py": "d169a5bca3d7f873fba631937662e74c93e97663bdab6a3939fb5e71838e16c9",
+      "mcpricing/split_greeks.py": "984113403ef1a9db92f1af60fa3e3b29c90421150fa20ff67d45eaddc525c14e",
+      "mcpricing/theory.py": "7f68b192a65927b65dc3780f55d58cf91ea04cd5ea6d20cbb714557598af66eb",
+      "mcpricing/workbench.py": "244eec35ee76dc8a61c223727d1c37786e6769e47c3407c3df2feae43bf54ac9",
+      "mcpricing/workbench_common.py": "e9eb104393ef5dcc7218f65d0e545cb6cbaf7d030108a717a7711994c69ccc4c",
+      "mcpricing/workbench_report.py": "586526dea2147d14a07fa4490b046fcc0823da3297ff32646eef6b4caabd8304",
+      "pyproject.toml": "093ab36f63aa4997baeb2d1f64a779021fe7d49a0ace56e075dddac3351bd516",
+      "requirements-reproduce.txt": "158628e9431eb91652b7b0f7d6284b75878be956e99ee5536eeb8291edc84f93",
+      "requirements-workbench-reproduce.txt": "3abebfa198289d45ec5163f1f55ee0cb5f9ecd56519536511043505999c9f694",
+      "requirements.txt": "99f43573522565d7c480efd1f954892948033915df6a4e685327e995d3396eb6",
+      "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tests/test_asian.py": "24f628cf784e6ec0e3d84d3f3a263e232bb92d92d71e22296c2bcf0e66852234",
+      "tests/test_barrier.py": "84d3e334582837a454db31b070a2618916e66eb6cb68d532ccdcf598ae37b38e",
+      "tests/test_benchmark.py": "33e633b1a676bc12a29ce4b26ae47bf9e1dbba66f598664fdb3d6bdfa02f1a4d",
+      "tests/test_conditioning.py": "7dbf55291667531b6a10fceadfe284732947b73b41c8a3aa21fe0abe2bfffd64",
+      "tests/test_convolution.py": "97086e9bb475ac4667a3f27b2d813a6fdfa062c7f3897f52be4f7d2429673ce5",
+      "tests/test_estimators.py": "531f695d4ef768b29a4c23c0aa44455bcb63d26daedcfc2282767ea16757097e",
+      "tests/test_heston.py": "35fadb2195d1e73cbbc39bcee46916b9544a347ee628e7a426fdde7f07d48716",
+      "tests/test_heston_asian_reference.py": "5d90046959fef7c257c9667bc0bfee90af2d3a45882007b53408dfa46e460d95",
+      "tests/test_heston_paths.py": "ddbc176a95ce363a90e694175a83a614fca8c14d2e6cc77be759801a75deb8f3",
+      "tests/test_lognormal_average.py": "c7e554914c266c6ef07736787e734fc3de5d76a21cadfbe603f58d3eef00ef19",
+      "tests/test_mlmc.py": "e02fd1a9371c7f5340aea1539726a3b4fbd21e8d4e7e4fd5442d7292a514ee10",
+      "tests/test_model.py": "ef5372ecaac36c88f9e2ddb3d0017f5cc0d695ee18fabd0d048f84821ac1d1a3",
+      "tests/test_portfolio.py": "d3be3b8b345c17ba4ceef6339ab72dd4896586fad3554c149659921bdfbb204d",
+      "tests/test_qmc.py": "e1562e6522204c9679916a9e1d983f44a1d257a53cb5de60f5712084e9ff6c9f",
+      "tests/test_references.py": "54f3c4e6219c19a6a27c5c4f1dbb669ec2a0eb59325983f5d7d31028eb97153c",
+      "tests/test_reuse.py": "3bbd483fd06f03ec95c91ab01522da5eea7a3295a13c7d59a900acafe8c56582",
+      "tests/test_scaling.py": "5c575f79f716c8a7ed807617c99f9b4de6250e035d23d2b5840307ccc4dd0cf2",
+      "tests/test_smooth_qmc.py": "d5166f7e60465bf3319d3cf9237ac6e99436b300aa90221f0d70e6fba6d6d00b",
+      "tests/test_split_greeks.py": "d2c71f0e4ea0fc2f41138c4b8a4a5dc2681f99d92bf4fba15b26222150d1a088",
+      "tests/test_workbench.py": "3037132f392386b93b6e113b0871071ec7004f59ceab160a4929650d257b6787",
+      "tests/test_workbench_common.py": "cc12f30bf4baa7c4b95772ce227393560856a2f41f4dd35b9abe50940a25ae60",
+      "tests/test_workbench_report.py": "2b51b8b14136954465997bb8ac36a9a23bdb485305f6935741967ec0e982d9a2"
+    },
+    "thread_environment": {
+      "MKL_NUM_THREADS": null,
+      "NUMEXPR_NUM_THREADS": null,
+      "OMP_NUM_THREADS": null,
+      "OPENBLAS_NUM_THREADS": "1",
+      "VECLIB_MAXIMUM_THREADS": null
+    },
+    "timing_policy": "perf_counter wall time; production excludes tuning, references and traced-memory passes",
+    "utc": "2026-12-26T21:27:14.192255+00:00",
+    "versions": {
+      "QuantLib": "1.43",
+      "numpy": "2.5.4",
+      "scipy": "1.18.1"
+    }
+  },
+  "points": [
+    10.0,
+    20.0,
+    26.0
+  ],
+  "rows": [
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.0
+      },
+      "prices": [
+        0.8722916384334903,
+        0.8722916380818462,
+        0.8722916380817702
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.0
+      },
+      "prices": [
+        4.353956860769007,
+        4.353956861038609,
+        4.353956861038075
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.0
+      },
+      "prices": [
+        11.268345922824823,
+        11.268345922747079,
+        11.268345922745855
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.3
+      },
+      "prices": [
+        2.146032832754141,
+        2.1460327138837014,
+        2.146032713883415
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.3
+      },
+      "prices": [
+        6.241056939892832,
+        6.241056869590701,
+        6.241056869590634
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.3
+      },
+      "prices": [
+        12.80543578085493,
+        12.80543580455524,
+        12.805435804554946
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.6
+      },
+      "prices": [
+        3.257818103606652,
+        3.2578179691171143,
+        3.257817969097103
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.6
+      },
+      "prices": [
+        7.676464548242635,
+        7.676465030721602,
+        7.676465030642309
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.6
+      },
+      "prices": [
+        14.119960903032613,
+        14.119961564766292,
+        14.119961564730716
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.9
+      },
+      "prices": [
+        4.244402996430588,
+        4.244412102413702,
+        4.244412101806091
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.9
+      },
+      "prices": [
+        8.88244670257653,
+        8.882455343121793,
+        8.882455342338258
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.9
+      },
+      "prices": [
+        15.275526848752149,
+        15.275533304197642,
+        15.275533303718424
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.97
+      },
+      "prices": [
+        4.462540064145091,
+        4.460305225301816,
+        4.460305225284592
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.97
+      },
+      "prices": [
+        9.1444435815698,
+        9.14093004927224,
+        9.14093004924813
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.97
+      },
+      "prices": [
+        15.532091577526499,
+        15.527461070725609,
+        15.527461070705254
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.99
+      },
+      "prices": [
+        4.521863296539175,
+        4.521111684890402,
+        4.521111685567357
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.99
+      },
+      "prices": [
+        9.214619456294514,
+        9.213444170391755,
+        9.213444171360917
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "uneven",
+      "parameters": {
+        "rho": 0.99
+      },
+      "prices": [
+        15.599910377677054,
+        15.598365795947023,
+        15.598365797126819
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.0
+      },
+      "prices": [
+        0.5255734166977436,
+        0.5255734167037555,
+        0.5255734167037281
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.0
+      },
+      "prices": [
+        3.6302744567411396,
+        3.6302744567320433,
+        3.630274456731792
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.0
+      },
+      "prices": [
+        10.729414659179122,
+        10.729414659187098,
+        10.72941465918648
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.3
+      },
+      "prices": [
+        1.5440714866143803,
+        1.5440714864100797,
+        1.5440714864100662
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.3
+      },
+      "prices": [
+        5.314797281255608,
+        5.31479728118787,
+        5.314797281187741
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.3
+      },
+      "prices": [
+        11.946059718990607,
+        11.946059719277569,
+        11.946059719277322
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.6
+      },
+      "prices": [
+        2.4794657825420776,
+        2.479465657025051,
+        2.479465657025037
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.6
+      },
+      "prices": [
+        6.582247389083942,
+        6.582247151880199,
+        6.582247151880186
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.6
+      },
+      "prices": [
+        13.027494093171125,
+        13.027493967817376,
+        13.027493967817447
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.9
+      },
+      "prices": [
+        3.3243151197878342,
+        3.3243873201670593,
+        3.324387319760108
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.9
+      },
+      "prices": [
+        7.643026207439922,
+        7.643109707255588,
+        7.643109706658924
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.9
+      },
+      "prices": [
+        13.991497009260655,
+        13.991566379666862,
+        13.991566379313857
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.97
+      },
+      "prices": [
+        3.510487539682641,
+        3.510495943495774,
+        3.510495943495774
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.97
+      },
+      "prices": [
+        7.870198648480934,
+        7.870208285626969,
+        7.870208285626969
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.97
+      },
+      "prices": [
+        14.20284822081349,
+        14.202856319349454,
+        14.202856319349454
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.99
+      },
+      "prices": [
+        3.5671956749440423,
+        3.562977920219656,
+        3.562977920219656
+      ],
+      "reference": null,
+      "strike": 90.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.99
+      },
+      "prices": [
+        7.941236617754919,
+        7.93390647975355,
+        7.93390647975355
+      ],
+      "reference": null,
+      "strike": 100.0
+    },
+    {
+      "family": "spots",
+      "parameters": {
+        "rho": 0.99
+      },
+      "prices": [
+        14.272693623272534,
+        14.262382616954529,
+        14.262382616954529
+      ],
+      "reference": null,
+      "strike": 110.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.1
+      },
+      "prices": [
+        0.00279834097679596,
+        0.0027983409767956473,
+        0.00279834097679582
+      ],
+      "reference": 0.002798340976794819,
+      "strike": 90.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.1
+      },
+      "prices": [
+        1.7977325533544797,
+        1.7977325533544408,
+        1.7977325533544621
+      ],
+      "reference": 1.7977325533543693,
+      "strike": 100.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.1
+      },
+      "prices": [
+        10.062416253531877,
+        10.06241625353196,
+        10.062416253532025
+      ],
+      "reference": 10.062416253531525,
+      "strike": 110.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.2
+      },
+      "prices": [
+        0.2857385130948494,
+        0.28573852582902903,
+        0.28573852572207536
+      ],
+      "reference": 0.285738525732512,
+      "strike": 90.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.2
+      },
+      "prices": [
+        3.6236680177718816,
+        3.623668009554555,
+        3.6236680097937097
+      ],
+      "reference": 3.623668009647075,
+      "strike": 100.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.2
+      },
+      "prices": [
+        11.008898877706597,
+        11.008898879036456,
+        11.00889887918796
+      ],
+      "reference": 11.008898879239048,
+      "strike": 110.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.4
+      },
+      "prices": [
+        2.516811952404029,
+        2.517038944139182,
+        2.5170467159464285
+      ],
+      "reference": 2.517059094898548,
+      "strike": 90.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.4
+      },
+      "prices": [
+        7.530339369666803,
+        7.529936479139799,
+        7.529963665991466
+      ],
+      "reference": 7.529988438426277,
+      "strike": 100.0
+    },
+    {
+      "family": "hedged",
+      "parameters": {
+        "vol": 0.4
+      },
+      "prices": [
+        14.611884669713833,
+        14.611524652196549,
+        14.611611992133074
+      ],
+      "reference": 14.611654973861611,
+      "strike": 110.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.0,
+        "vol": 0.2
+      },
+      "prices": [
+        0.510244188228654,
+        0.5102441882333454,
+        0.5102441882333087
+      ],
+      "reference": 0.5102441882333193,
+      "strike": 90.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.0,
+        "vol": 0.2
+      },
+      "prices": [
+        3.595345645519042,
+        3.5953456455099704,
+        3.5953456455096076
+      ],
+      "reference": 3.5953456455097363,
+      "strike": 100.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.0,
+        "vol": 0.2
+      },
+      "prices": [
+        10.706293382035575,
+        10.706293382043972,
+        10.70629338204335
+      ],
+      "reference": 10.706293382042986,
+      "strike": 110.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.3,
+        "vol": 0.2
+      },
+      "prices": [
+        1.532844165737983,
+        1.532844165589556,
+        1.5328441655895322
+      ],
+      "reference": 1.532844165589323,
+      "strike": 90.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.3,
+        "vol": 0.2
+      },
+      "prices": [
+        5.298080753593842,
+        5.298080753472403,
+        5.298080753472293
+      ],
+      "reference": 5.298080753471581,
+      "strike": 100.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.3,
+        "vol": 0.2
+      },
+      "prices": [
+        11.932078988899882,
+        11.932078989121996,
+        11.932078989121592
+      ],
+      "reference": 11.932078989120097,
+      "strike": 110.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.6,
+        "vol": 0.2
+      },
+      "prices": [
+        2.4735754078384455,
+        2.473575285116926,
+        2.4735752851169197
+      ],
+      "reference": 2.473575285116466,
+      "strike": 90.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.6,
+        "vol": 0.2
+      },
+      "prices": [
+        6.574543271164336,
+        6.574543034363625,
+        6.574543034363521
+      ],
+      "reference": 6.574543034362351,
+      "strike": 100.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.6,
+        "vol": 0.2
+      },
+      "prices": [
+        13.020578279886491,
+        13.020578152909502,
+        13.02057815290955
+      ],
+      "reference": 13.020578152907154,
+      "strike": 110.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.9,
+        "vol": 0.2
+      },
+      "prices": [
+        3.3229460972438023,
+        3.3230393471066653,
+        3.3230393465635255
+      ],
+      "reference": 3.323039346563619,
+      "strike": 90.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.9,
+        "vol": 0.2
+      },
+      "prices": [
+        7.641347483527753,
+        7.641453855907635,
+        7.641453855299624
+      ],
+      "reference": 7.64145385529655,
+      "strike": 100.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.9,
+        "vol": 0.2
+      },
+      "prices": [
+        13.989942262007137,
+        13.990028181227816,
+        13.990028180991276
+      ],
+      "reference": 13.990028180985917,
+      "strike": 110.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.97,
+        "vol": 0.2
+      },
+      "prices": [
+        3.5100907783851367,
+        3.510099356413083,
+        3.510099356413083
+      ],
+      "reference": 3.5100993538784397,
+      "strike": 90.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.97,
+        "vol": 0.2
+      },
+      "prices": [
+        7.8697161556276,
+        7.869726078321399,
+        7.869726078321399
+      ],
+      "reference": 7.869726078958632,
+      "strike": 100.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.97,
+        "vol": 0.2
+      },
+      "prices": [
+        14.202397379478409,
+        14.202405859627646,
+        14.202405859627646
+      ],
+      "reference": 14.202405863345774,
+      "strike": 110.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.99,
+        "vol": 0.2
+      },
+      "prices": [
+        3.5670853883180653,
+        3.562846482865205,
+        3.562846482865205
+      ],
+      "reference": 3.5628473771729747,
+      "strike": 90.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.99,
+        "vol": 0.2
+      },
+      "prices": [
+        7.941114108717601,
+        7.933747120898518,
+        7.933747120898518
+      ],
+      "reference": 7.93374812244971,
+      "strike": 100.0
+    },
+    {
+      "family": "equal-5",
+      "parameters": {
+        "rho": 0.99,
+        "vol": 0.2
+      },
+      "prices": [
+        14.27259645536945,
+        14.262233562721006,
+        14.262233562721006
+      ],
+      "reference": 14.26223437059585,
+      "strike": 110.0
+    }
+  ]
+}
