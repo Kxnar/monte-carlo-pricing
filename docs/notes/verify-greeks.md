@@ -59,3 +59,34 @@ With $\log(S_j/K) = \alpha_j + \beta_j x$, $\log(G/K) = M + s x$, $A(x) = \frac{
    $$\alpha_j' = \sum_{k \le j}(\mu_k' + s_k Z_{\perp, k}) = \alpha_j - \log(S_0/K) - (r - q) t_j - \frac{1}{2}\sum_{k \le j} I_k, \qquad M' = \sum_{k=1}^m w_k \mu_k', \qquad x_G' = -\frac{M'}{s} - x_G.$$
    Therefore, since the lower boundary term vanishes ($A(x_A) = K$):
    $$\frac{\partial h}{\partial \lambda}\Big|_{\lambda=1} = \int_{x_A}^{x_G}\!\left(\frac{K}{m}\sum_{j=1}^m (\alpha_j' + \beta_j x)\,e^{\alpha_j + \beta_j x}\right)\phi(x)\,dx - \big(A(x_G) - K\big)\phi(x_G)\!\left(\frac{M'}{s} + x_G\right).$$
+
+---
+
+## 2. Code Audit and Stress Verification — Failures First
+
+(`benchmarks/verify_greeks.py`, `results/verify-greeks-v1/greeks_verification.json`)
+
+### 2.1 Failures, Biases, and Refuted Claims
+
+1. **6-point Gauss–Legendre breaks as $|\rho| \to 1$ (real bias in `remainder_derivatives` and `smoothed_remainder`):**
+   When $|\rho|$ approaches $1$, the conditional standard deviation $s \propto \sqrt{1 - \rho^2}$ shrinks while the variance-driven spread $V$ stays $O(1)$, stretching the integration interval `top - low` far past $1$. At $\rho = -0.9999$ (Case A parameters, 200 paths), `top - low` reaches **`8.10`** standard normal units (90th percentile `2.46`). Six Gauss–Legendre nodes miss the narrow $e^{-x^2/2}$ peak inside a width-8 interval: comparing 6-point vs 64-point Gauss–Legendre on the exact same formula gives systematic mean biases of **`0.17%`** (remainder price), **`2.24%`** (remainder $\partial_u$), **`1.85%`** (remainder $\partial_u^2$, single-path error `1,809`), and **`1.79%`** (remainder vega). At $\rho = \pm 0.999$, single-path errors already reach `2.0e-4` ($\partial_u$) and `8.8e-2` ($\partial_u^2$).
+2. **`_heston_known` vega bump (`bump = 0.02`) triggers moment explosion on valid contracts near the explosion boundary:**
+   At $\kappa = 0.5, \theta = 0.04, \xi = 1.2, \rho = -0.2, T = 8.60$ yr ($T^*(1.5) = 8.726$ yr, so the base model's moments are finite), scaling $\xi$ by $e^{+0.02}$ crosses the explosion boundary and raises `ArithmeticError`. At $5\sigma$ ITM (`heston-caseA-p5sd`), `bump = 0.02` vs `bump = 0.002` gives a `2.1e-4` relative difference in known-part vega (absolute `1.6e-11`, harmless because vega itself is $\sim 10^{-7}$).
+3. **Refutation of "CV vega gains more than $R$ at the money" for fixed-volatility baskets:**
+   For small-$\sigma$ GBM Asians, ATM CV vega indeed scales as $R^2$ (`slope = 2.17` vs `1.21` at $+1\sigma$). However, for a **fixed-volatility** 2-asset basket ($\sigma = 0.2$, $\rho \to 1^-$), the Itô drift $-\sigma^2\bar{t}$ keeps $\partial_\lambda G|_{G=K} \neq 0$ at both $K = S_0$ (`slope = 1.72`) and $K = \text{median}(G)$ ($x_G = 0$, `slope = 1.46`, dropping to `1.19` on $\rho \in [0.95, 0.98]$). True $R^2$ scaling (`slope = 1.95`) occurs only at the exact zero-crossing $K^* = S_0 e^{(r-q)\bar{t} + \frac{1}{2}\sigma^2\bar{t}} = 102.02$.
+4. **Heavy tails and scheme-dependent unbiasedness of Gamma in Case C ($2\kappa\theta/\xi^2 = 0.04, \rho = -0.9$):**
+   - **LR-PW Gamma ($Z_1 / s_1$):** In `heston_paths.py`, the trapezoidal integrated variance $I_1 \ge \frac{\Delta t_1}{2\cdot\text{steps}} v_0$ creates an artificial positive floor on $s_1$ when $v_0 > 0$: `max(1/s_1)` equals **`56.2`** (`steps=1`) and **`112.4`** (`steps=4`) for both `exact` and `qe` (exact theoretical floor $\propto \sqrt{\text{steps}/v_0}$), and `39.7` / `79.5` for `euler`. At `steps = 1`, LR-PW Gamma shows discretization bias (`0.04148 ± 0.00094` vs `0.03906`, $+2.6\sigma$). If $v_0 = 0$ (permitted by `Heston`), `min(s_1)` collapses to **`4.55e-14`** (`max(1/s_1) = 2.2e13`) because $\mathbb{E}[I_1^{-1/2}] = \infty$ when $2\kappa\theta/\xi^2 < 1/2$, breaking LR-PW Gamma completely.
+   - **Smoothed split Gamma (`split_greeks.py`):** Avoids $1/s_1$ and remains finite even at $v_0 = 0$ (`mean = 2.2e-5 ± 5e-6`), because it uses $s$ of the full 12-month $\log G$. However, its remainder Gamma still has **kurtosis `1,200`–`6,585`** in Case C (`exact`/`qe`/`euler`, `steps=1, 4`), so small-sample standard errors can understate true uncertainty.
+5. **Time-stepping bias visible in Case B and C Delta:** Because smoothed split Delta has SE `~3e-6`, trapezoidal variance discretization bias is visible at `steps = 1` and `4` (Case B: `z = +3.81, +4.55 -> +2.14` at `steps = 16`; Case C: `z = +6.16, +5.07 -> +3.18` at `steps = 16`, steadily converging toward the deterministic reference).
+
+### 2.2 Code Audit and Confirmed Results
+
+- **Formula equivalence:** `split_greeks.py` works in $y = \log(G/K)$ so the upper edge $y = 0$ is fixed and the $O(K R^{-1})$ cancellation happens analytically inside the integral. Integration by parts confirms row 1 (`first + excess*x/s`), row 2 (including the lower boundary term `(stocks*c).mean()**2 / (stocks*beta).mean() * phi(x_A)`), and row 3 (Heston relative volatility-level derivative via `scale_moments`) are algebraically identical to Section 1.2, and better conditioned numerically.
+- **Zero-variance path (`sds = 0`):** Handled cleanly via the `dead` branch (finite, no `NaN`/division by zero; as documented, ignores the boundary jump at $G = K$).
+- **Path-by-path `remainder_derivatives` vs independent `brentq`+64-pt GL FD:** Matches across GBM standard, 2 fixings 1 day apart, 10 years, 1% volatility, and $\pm 5\sigma$ strikes (`val <= 6.5e-16`, `du <= 4.2e-7`, `d2u <= 1.6e-5`, `dvol <= 5.9e-9`, limited by the $10^{-4}$ FD step).
+- **`_heston_known`:** Clean across ATM, $\pm 5\sigma$ strikes, $\rho = \pm 0.99$, 2 fixings 1 day apart, 10 years, and 1% volatility (`|dVega_bump| <= 8.6e-9`).
+- **Full `price_with_greeks` vs `convolution.py` (GBM, 5 cases: ATM, OTM, 1% vol, 10y, 1d apart):** All 20 comparisons (price, delta, gamma, vega) agree within $|z| \le 2.03$, with SE down to `7.5e-9`. Heston Case A agrees on all four within $|z| \le 1.58$.
+- **Scaling orders in $R$ (`asian-m4`, $\sigma \in [0.05, 0.4]$):**
+  - ATM: Geo CV slopes `(D: 1.17, G: 1.22, V: 2.17)`, Smoothed Split slopes `(D: 4.16, G: 4.50, V: 4.23)`.
+  - $+1\sigma$: Geo CV slopes `(D: 1.07, G: 1.20, V: 1.21)`, Smoothed Split slopes `(D: 4.21, G: 4.13, V: 4.19)`.
+  Confirms CV $R$ for delta/gamma (and OTM vega), $R^2$ for small-$\sigma$ ATM vega, and $R^4$ for smoothed split on all four.
