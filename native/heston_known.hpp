@@ -50,19 +50,21 @@ inline double cnorm(Complex z) noexcept {
 }
 
 struct RiccatiBase {
-    Complex a, beta, d, decay, E, drift_term, beta_minus_d, two_d;
-    double tau, inv_xi2, kt_inv_xi2;
+    Complex a, beta, d, decay, E, row_const, beta_minus_d, two_d;
+    double tau, inv_xi2, two_kt_inv_xi2;
 };
 
 inline RiccatiBase make_riccati_base(const HestonParams& m, Complex a, double tau) noexcept {
     const double xi2 = m.xi * m.xi, inv_xi2 = 1.0 / xi2;
+    const double kt_inv_xi2 = (m.kappa * m.theta) * inv_xi2;
     const Complex beta = m.kappa - (m.rho * m.xi) * a;
     const Complex d = std::sqrt(beta * beta - xi2 * (a * a - a));
+    const Complex beta_minus_d = beta - d;
     const Complex neg_dtau = -d * tau;
     const Complex decay = std::exp(neg_dtau);
     const Complex E = (d.real() == 0.0 && d.imag() == 0.0) ? Complex(tau, 0.0) : fast_cdiv(-cexpm1(neg_dtau), d);
-    return {a, beta, d, decay, E, ((m.rate - m.dividend) * tau) * a, beta - d, 2.0 * d, tau, inv_xi2,
-            (m.kappa * m.theta) * inv_xi2};
+    const Complex row_const = ((m.rate - m.dividend) * tau) * a + kt_inv_xi2 * (beta_minus_d * tau);
+    return {a, beta, d, decay, E, row_const, beta_minus_d, 2.0 * d, tau, inv_xi2, 2.0 * kt_inv_xi2};
 }
 
 inline std::pair<Complex, Complex> riccati_full(const HestonParams& m, Complex a, Complex b, double tau) noexcept {
@@ -93,23 +95,32 @@ inline std::pair<Complex, Complex> riccati_full(const HestonParams& m, Complex a
     return {((m.rate - m.dividend) * tau) * a + (m.kappa * m.theta) * integ, D};
 }
 
-inline std::pair<Complex, Complex> riccati_with_base(const HestonParams& m, const RiccatiBase& base,
-                                                     Complex b) noexcept {
+inline void riccati_with_base(const HestonParams& m, const RiccatiBase& base,
+                              Complex& A_r, Complex& D_r, double& norm_prod) noexcept {
     const double xi2 = m.xi * m.xi;
-    const Complex c = base.beta_minus_d - xi2 * b;
+    const Complex c = base.beta_minus_d - xi2 * D_r;
     const double nc = cnorm(c);
     const bool short_step = nc * (base.tau * base.tau) <= 1.0;
     const bool inside = nc < cnorm(c + base.two_d);
     if (!(short_step || inside)) {
-        const auto first = riccati_full(m, base.a, b, 0.5 * base.tau);
+        const auto first = riccati_full(m, base.a, D_r, 0.5 * base.tau);
         const auto second = riccati_full(m, base.a, first.second, 0.5 * base.tau);
-        return {first.first + second.first, second.second};
+        A_r += first.first + second.first;
+        D_r = second.second;
+        return;
     }
     const Complex half_cE = 0.5 * c * base.E;
-    const Complex log_ratio = clog1p(half_cE);
-    const Complex D =
-        (base.beta_minus_d - fast_cdiv(c * base.decay, Complex(1.0 + half_cE.real(), half_cE.imag()))) * base.inv_xi2;
-    return {base.drift_term + base.kt_inv_xi2 * (base.beta_minus_d * base.tau - 2.0 * log_ratio), D};
+    const double x = half_cE.real(), y = half_cE.imag();
+    const double delta = 2.0 * x + x * x + y * y;
+    const double im_log = std::atan2(y, 1.0 + x);
+    double re_log = 0.0;
+    if (std::abs(delta) > 1e-3 && norm_prod > 1e-100 && norm_prod < 1e100) {
+        norm_prod *= (1.0 + delta);
+    } else {
+        re_log = 0.5 * std::log1p(delta);
+    }
+    A_r += base.row_const - base.two_kt_inv_xi2 * Complex(re_log, im_log);
+    D_r = (base.beta_minus_d - fast_cdiv(c * base.decay, Complex(1.0 + x, y))) * base.inv_xi2;
 }
 
 inline void check_moments(const HestonParams& m, const std::vector<double>& gaps, double c) {
@@ -143,18 +154,22 @@ inline void check_moments(const HestonParams& m, const std::vector<double>& gaps
 }
 
 // Evaluates (plain, stocks) = (E[(G/S0)^z], mean_j E[(S_j/S0)(G/S0)^z]) at one frequency z.
-// Uses pre-allocated scratch buffers A, D of size >= m + 1.
+// Uses pre-allocated scratch buffers A, D, prod of size >= m + 1.
 inline std::pair<Complex, Complex> joint_transform_one(const HestonParams& m, const std::vector<double>& gaps,
                                                        Complex z, std::vector<Complex>& A,
-                                                       std::vector<Complex>& D) noexcept {
+                                                       std::vector<Complex>& D,
+                                                       std::vector<double>& prod) noexcept {
     const size_t n = gaps.size();
     const double inv_n = 1.0 / static_cast<double>(n);
+    const double kt_inv_xi2 = (m.kappa * m.theta) / (m.xi * m.xi);
     A[0] = Complex(0.0, 0.0);
     D[0] = Complex(0.0, 0.0);
+    prod[0] = 1.0;
     size_t rows = 1;
     for (size_t k = n; k-- > 0;) {
         A[rows] = A[0];
         D[rows] = D[0];
+        prod[rows] = 1.0;
         ++rows;
         const double w = static_cast<double>(n - k) * inv_n;
         const double tau = gaps[k];
@@ -165,15 +180,14 @@ inline std::pair<Complex, Complex> joint_transform_one(const HestonParams& m, co
         // All rows r = 1 .. rows - 1 share the exact same a = a0 + 1 and tau!
         const RiccatiBase base = make_riccati_base(m, a0 + 1.0, tau);
         for (size_t r = 1; r < rows; ++r) {
-            const auto step = riccati_with_base(m, base, D[r]);
-            A[r] += step.first;
-            D[r] = step.second;
+            riccati_with_base(m, base, A[r], D[r], prod[r]);
         }
     }
     const Complex plain = std::exp(A[0] + D[0] * m.v0);
     Complex sum_stocks(0.0, 0.0);
     for (size_t r = 1; r < rows; ++r) {
-        sum_stocks += std::exp(A[r] + D[r] * m.v0);
+        const Complex exp_arg = A[r] + D[r] * m.v0 - Complex(kt_inv_xi2 * std::log(prod[r]), 0.0);
+        sum_stocks += std::exp(exp_arg);
     }
     return {plain, sum_stocks * inv_n};
 }
@@ -275,6 +289,7 @@ inline std::vector<double> heston_known_parts(const HestonParams& m, const std::
     for (size_t s = 0; s < strikes.size(); ++s) ks[s] = std::log(strikes[s] / m.spot);
 
     std::vector<detail::Complex> A(n + 1), D(n + 1);
+    std::vector<double> prod(n + 1, 1.0);
     const double inv_pi = 1.0 / detail::PI;
     const double carry = m.rate - m.dividend;
     double forward = 0.0;
@@ -286,7 +301,7 @@ inline std::vector<double> heston_known_parts(const HestonParams& m, const std::
         const size_t ns = strikes.size();
         auto ints = detail::half_line_integrate(ns, tolerance * m.spot, 0.5, [&](double u, double w, double* out) {
             const detail::Complex z(c, u);
-            const auto [plain, stocks] = detail::joint_transform_one(m, gaps, z, A, D);
+            const auto [plain, stocks] = detail::joint_transform_one(m, gaps, z, A, D, prod);
             const detail::Complex inv_z = (w * inv_pi) / z;
             for (size_t s = 0; s < ns; ++s) {
                 const detail::Complex val = std::exp(-z * ks[s]) * inv_z * (strikes[s] * plain - m.spot * stocks);
@@ -303,7 +318,7 @@ inline std::vector<double> heston_known_parts(const HestonParams& m, const std::
     const double K = strikes[0], k = ks[0];
     auto ints = detail::half_line_integrate(3, tolerance * m.spot, 0.5, [&](double u, double w, double* out) {
         const detail::Complex z(c, u);
-        const auto [plain, stocks] = detail::joint_transform_one(m, gaps, z, A, D);
+        const auto [plain, stocks] = detail::joint_transform_one(m, gaps, z, A, D, prod);
         const detail::Complex front = std::exp(-z * k) * (w * inv_pi) / z;
         const detail::Complex zp1 = z + 1.0;
         const detail::Complex Kp = K * plain, Ss = m.spot * stocks;
