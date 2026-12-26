@@ -68,9 +68,8 @@ struct GreeksKernel {
                 c[0] = c[0] + (excess - l);
                 mv[0] = mv[0] + stock * u_j;
 
-                // Accumulate sum_j stock * beta^k and sum_j stock * (u_j * beta^k + k * q_j * beta^{k-1})
-                // Wait: mv[k] holds raw sum_j stock * (u_j * beta^k / k! + q_j * beta^{k-1} / (k-1)!),
-                // so we accumulate u_j * stock * beta^k in mv[k] and q_j * stock * beta^{k-1} * k in mv[k]!
+                // c[k] sums stock * beta^k and mv[k] sums stock * (u_j * beta^k + k * q_j * beta^{k-1}).
+                // The factor 1 / (k! fixings) follows after the loop.
                 const V b2 = beta * beta;
                 V p_odd = stock * beta;        // stock * beta^1
                 V p_even = p_odd * beta;       // stock * beta^2

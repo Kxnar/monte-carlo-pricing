@@ -6,7 +6,7 @@ An estimator's error can only be measured against a value more accurate than the
 |---|---|---|
 | `mcpricing/convolution.py` | arithmetic Asian put, with delta, gamma and vega | GBM |
 | `mcpricing/heston.py` | European and geometric Asian puts, with delta | Heston |
-| `mcpricing/heston_asian_reference.py` | arithmetic Asian put | Heston |
+| `mcpricing/heston_asian_reference.py` | arithmetic Asian put, with delta and gamma | Heston |
 
 Throughout, the fixings are `t_1 < ... < t_m = T`, `X_k` is the log-return over the k-th interval, `Δ_k` its length, and `A` the arithmetic average of the stock at the fixings.
 
@@ -88,7 +88,11 @@ Choosing `γ² = κ² + 2ξ²c` cancels `I` exactly. This `γ` equals the `d` of
 
 **The cut-off in frequency.** Densities are recovered from their transforms on a finite range of frequencies. When the variance can sit near zero the return has a sharp peak, its transform decays slowly, and cutting it off abruptly makes the density ring. The first version did this: in case C the price moved by 0.014 when the cut-off went from 1,000 to 4,000. The ringing is harmless in itself, because the density is only ever integrated against the smooth function `exp(z log(1 + e^u))`. The damage comes from cutting the ripples again at the ends of the grid. Fading the transform out smoothly between half the cut-off and the cut-off removes them. Case C then changes by less than 1e-6 between cut-offs of 400 and 800, and case A has ten stable digits at 200.
 
-**Accuracy.** Each setting is refined on its own and the largest change is reported in `results/heston-reference-v1`, next to an independent simulation of the same price.
+**Accuracy.** Each setting is refined on its own and the largest change is reported in `results/heston-reference-v1`, next to an independent simulation of the same price. The mass and the forward are known exactly, so the code compares them with what the recursion gives and refuses an answer when either is off by more than 1e-7.
+
+**Greeks.** The spot enters the last Fourier integral only as `S_0^z`, so each derivative in `log S_0` is a further factor `z`. Delta and gamma cost nothing extra and have no step size.
+
+**Where it needs help.** The default settings suit maturities of about a year. Case C is off by 1e-6 in price and 2e-5 in vega with them, and ten years are refused until `half_range` is raised. With a strongly positive correlation and a volatile variance the default range of the variance is too short, because the stock-weighted measure reverts at the slower speed `κ - ρξ`. The code then refuses as well, and a larger `variance_max` is needed. Daily fixings are refused.
 
 ## References
 

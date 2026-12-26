@@ -60,10 +60,10 @@ Case D has the parameters of a table by Zeng and Kwok (2013), which QuantLib's t
 | 120 | 10.0565 | 10.0589 | +0.0024 | 3.2 |
 | 140 | 4.9609 | 4.9492 | -0.0117 | -10.6 |
 
-The simulation supports the prices here. The reason for the difference is not known. The values were taken from QuantLib's test file and not from the paper, whose fixing dates or method may differ. QuantLib accepts differences of up to 0.03 in that test, so it does not contradict either set.
+The simulation supports the prices here. The reason for the difference is not known. The values were taken from QuantLib's test file and not from the paper, whose method may differ. Different fixing dates do not explain it: five other conventions, tried later, widen the largest gap from 0.015 to between 0.11 and 0.28 ([check](../verify-references-v1/FINDINGS.md)). QuantLib accepts differences of up to 0.03 in that test, so it does not contradict either set.
 
 ## Limits
 
 - The timings in the files were taken while other jobs were running. They are not benchmarks.
-- The method covers fixings starting after time zero and constant parameters. It gives prices only, without Greeks.
+- The method covers fixings starting after time zero and constant parameters. These records hold prices only; the code has since gained exact deltas and gammas.
 - Machine: Intel family 6 model 165, Windows 11, Python 3.14.6, NumPy 2.5.4, SciPy 1.18.1, one BLAS thread.
