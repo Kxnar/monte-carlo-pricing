@@ -10,8 +10,14 @@ pilot fit of the control is not included. All rows of a cell are timed in one pr
 repeat, in a fresh random order; the table gives medians with quartiles. Wall-clock and CPU seconds
 are both stored: on a busy machine the first include the time other programs run, the second do not,
 though both suffer from shared caches and lower clock rates. The load is measured before each cell.
-The machine-wide timing lock is the caller's business. ``numpy`` computes prices only, in blocks that fit the cache, and is
-the fair comparison; ``reference`` is mcpricing.asian.price_asian, which computes vegas as well.
+Ratios are of CPU time, except in the cell with several threads, where only the wall clock means something.
+The machine-wide timing lock is the caller's business. ``numpy`` computes prices only, in blocks that fit
+the cache, and is the fair comparison; ``reference`` is mcpricing.asian.price_asian, which computes vegas as well.
+
+The cells smooth-* time conditioning.smoothed_remainder on given inputs: 4096 paths, GBM or one step of the
+exact Heston scheme per month. ``direct`` is NumPy's algorithm (Newton steps and nodes, each over all fixings)
+compiled, so ``numpy`` against ``direct`` is the gain from compiling and ``direct`` against ``kernel`` the gain
+from the Taylor series. The cell estimate-12 is a whole Heston price from 65,536 paths with either remainder.
 """
 import argparse
 import ctypes
@@ -23,13 +29,16 @@ import platform
 import subprocess
 import sys
 import time
+from unittest import mock
 
 import numpy as np
 
 from benchmarks.rqmc_study import REPOSITORY, save, source_hashes
-from mcpricing import native
+from mcpricing import conditioning, native
 from mcpricing.asian import _Moments, fit_control, geometric_put, price_asian
 from mcpricing.gbm import GBM, AsianPut
+from mcpricing.heston import Heston
+from mcpricing.heston_paths import return_moments
 
 MODEL = GBM(spot=100., rate=.03, dividend=.01, volatility=.2)
 FIXINGS, PATHS, METHODS = (12, 52), (65536, 1048576), ("iid", "antithetic", "geometric_cv")
@@ -126,6 +135,37 @@ def timed(jobs, repeats):
             "cpu": {name: [t/rate for t in values] for name, values in ticks.items()}}
 
 
+def smooth_inputs(model, times, n):
+    rng, gaps = np.random.default_rng(SEED), np.diff(times, prepend=0.)[:, None]
+    if isinstance(model, GBM):
+        shape = len(gaps), n
+        means = np.broadcast_to((model.rate-model.dividend-.5*model.volatility**2)*gaps, shape)
+        sds = np.broadcast_to(model.volatility*np.sqrt(gaps), shape)
+    else:
+        means, sds = (np.array(x)[:, 0] for x in zip(*return_moments(model, times, (1,), n, rng, "exact")))
+    return 100., 100., means, sds, rng.standard_normal(means.shape)
+
+
+def smooth_cells(n):
+    monthly, ten_years = (tuple(i/12 for i in range(1, m+1)) for m in (12, 120))
+    weekly = tuple(i/52 for i in range(1, 53))
+    for name, model, times in (("gbm-12", MODEL, monthly), ("gbm-52", MODEL, weekly),
+                               ("heston-12", Heston(), monthly), ("heston-120", Heston(), ten_years)):
+        args = smooth_inputs(model, times, n)
+        compiled_remainder = native._ext.smoothed_remainder
+        yield f"smooth-{name}", n*len(times), {
+            "kernel": lambda a=args: compiled_remainder(*a, 1e-7),
+            "scalar": lambda a=args: compiled_remainder(*a, 1e-7, backend="scalar"),
+            "direct": lambda a=args: compiled_remainder(*a, 1e-7, series=False),
+            "numpy": lambda a=args: conditioning.smoothed_remainder(*a)}
+
+    def estimate(remainder):
+        with mock.patch.object(conditioning, "smoothed_remainder", remainder):
+            conditioning.price_heston_asian(Heston(), AsianPut(100., monthly, 1.), n_paths=16*n, seed=SEED)
+    plain = conditioning.smoothed_remainder
+    yield "estimate-12", 16*n*12, {"kernel": lambda: estimate(native.smoothed_remainder), "numpy": lambda: estimate(plain)}
+
+
 def cells(baseline, paths=PATHS):
     """Name, path-fixings and jobs of every cell of the grid."""
     for m in FIXINGS:
@@ -145,6 +185,7 @@ def cells(baseline, paths=PATHS):
     contract, n = contract_with(52), paths[-1]
     yield "threads-52", n*52, {f"{t} threads": lambda t=t: compiled(native._ext, contract, n, "iid", 0., 0., t)
                                for t in THREADS}
+    yield from smooth_cells(paths[0]//16)
     yield "stages-52", paths[0]*52, {
         **{name: lambda s=s: native._ext.benchmark_stage(s, paths[0], 52) for s, name in enumerate(STAGES)},
         "whole": lambda: compiled(native._ext, contract, paths[0], "iid", 0., 0.)}
@@ -160,14 +201,15 @@ def run(output, baseline, smoke):
 
 
 def table(output):
-    print("| cell | load | method | CPU ns per path and fixing | wall ns | CPU time / kernel |\n|---|---:|---|---:|---:|---:|")
+    print("| cell | load | method | CPU ns per path and fixing | wall ns | time / first row |\n|---|---:|---|---:|---:|---:|")
     for path in sorted(output.glob("*-*.json")):
         record = json.loads(path.read_text(encoding="utf-8"))
-        first = np.median(next(iter(record["cpu"].values())))
+        clock = record["wall" if path.stem.startswith("threads") else "cpu"]
+        first = np.median(next(iter(clock.values())))
         for name, values in record["cpu"].items():
             cpu, wall = (np.percentile(x, (50, 25, 75))*1e9/record["path_fixings"] for x in (values, record["wall"][name]))
             print(f"| {path.stem} | {record['load_percent']}% | {name} | {cpu[0]:.2f} [{cpu[1]:.2f}, {cpu[2]:.2f}] "
-                  f"| {wall[0]:.2f} [{wall[1]:.2f}, {wall[2]:.2f}] | {np.median(values)/first:.2f} |")
+                  f"| {wall[0]:.2f} [{wall[1]:.2f}, {wall[2]:.2f}] | {np.median(clock[name])/first:.2f} |")
 
 
 def main():
