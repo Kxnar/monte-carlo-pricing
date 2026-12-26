@@ -58,6 +58,26 @@ struct SmoothInput {
 
 constexpr size_t SMOOTH_TILE = 32;  // paths per call of smoothed_remainder
 
+// One variance step of the qe scheme, the same for all steps of a fixing interval. The names are
+// those of heston_paths._qe; the variance of the next value is variance_slope v + variance_shift.
+struct QeStep {
+    double decay, shift, variance_slope, variance_shift;
+    double c2, half_noise, moment, half_step;
+    double growth;  // (rate - dividend) times the length of the interval
+};
+
+// The normals of heston_paths.return_moments, shape (fixings, steps, paths), with strides in doubles.
+struct QeInput {
+    size_t fixings, steps;
+    double v0;
+    double independent;  // 1 - rho^2
+    const QeStep* intervals;
+    const double* normals;
+    ptrdiff_t fixing_stride, step_stride, path_stride;
+};
+
+constexpr size_t QE_TILE = 128;  // paths per call of qe_moments
+
 // Everything one instruction set provides. n <= CHUNK where Draws are used.
 struct Kernel {
     const char* name;
@@ -76,6 +96,9 @@ struct Kernel {
     // Paths offset .. offset + n - 1 of the remainder, n <= SMOOTH_TILE. `work` holds
     // 3 SMOOTH_TILE fixings doubles, aligned to 32 bytes. False if Newton's method fails.
     bool (*smoothed_remainder)(const SmoothInput&, size_t offset, size_t n, double* work, double* out);
+    // Conditional means and standard deviations of the log-returns of paths offset .. offset + n - 1 in
+    // rows of length `row`, n <= QE_TILE. False if a step is too long for the martingale correction.
+    bool (*qe_moments)(const QeInput&, size_t offset, size_t n, double* means, double* sds, size_t row);
     // Profiling: a sum over uniforms (0), normals (1) or exponentials (2).
     double (*stage)(int stage, size_t paths, size_t fixings);
 };

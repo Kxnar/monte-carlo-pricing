@@ -18,6 +18,9 @@ The cells smooth-* time conditioning.smoothed_remainder on given inputs: 4096 pa
 exact Heston scheme per month. ``direct`` is NumPy's algorithm (Newton steps and nodes, each over all fixings)
 compiled, so ``numpy`` against ``direct`` is the gain from compiling and ``direct`` against ``kernel`` the gain
 from the Taylor series. The cell estimate-12 is a whole Heston price from 65,536 paths with either remainder.
+The cells qe-* time the qe variance scheme on given normals, 12 fixings and 1 or 4 steps between them, for the
+default model and for one whose variance often reaches zero. integrand-* is the whole function that
+smooth_qmc integrates, on 4096 points, with both parts compiled or neither.
 """
 import argparse
 import ctypes
@@ -34,7 +37,7 @@ from unittest import mock
 import numpy as np
 
 from benchmarks.rqmc_study import REPOSITORY, save, source_hashes
-from mcpricing import conditioning, native
+from mcpricing import conditioning, native, smooth_qmc
 from mcpricing.asian import _Moments, fit_control, geometric_put, price_asian
 from mcpricing.gbm import GBM, AsianPut
 from mcpricing.heston import Heston
@@ -166,6 +169,30 @@ def smooth_cells(n):
     yield "estimate-12", 16*n*12, {"kernel": lambda: estimate(native.smoothed_remainder), "numpy": lambda: estimate(plain)}
 
 
+def qe_cells(n):
+    times = tuple(i/12 for i in range(1, 13))
+    rough = Heston(rate=0., v0=.04, kappa=.5, theta=.04, xi=1., rho=-.9)
+    for steps in (1, 4):
+        normals = np.random.default_rng(SEED).standard_normal((12, steps, n))
+        for name, model in (("default", Heston()), ("rough", rough)):
+            args = (model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+                    np.diff(times, prepend=0.), normals)
+            yield f"qe-{name}-{steps}", n*12*steps, {
+                "kernel": lambda a=args: native._ext.qe_moments(*a),
+                "scalar": lambda a=args: native._ext.qe_moments(*a, backend="scalar"),
+                "numpy": lambda m=model, z=normals: list(return_moments(m, times, (z.shape[1],), n, None, "qe", z))}
+        model = Heston()
+        dimension, plain = smooth_qmc.heston_remainder(model, times, (100.,), steps=steps)
+        _, quick = smooth_qmc.heston_remainder(model, times, (100.,), steps=steps,
+                                               moments=lambda z: native.qe_moments(model, times, z))
+        points = np.random.default_rng(SEED).standard_normal((n, dimension))
+
+        def compiled_integrand(f=quick, z=points):
+            with mock.patch.object(smooth_qmc, "smoothed_remainder", native.smoothed_remainder):
+                return f(z)
+        yield f"integrand-{steps}", n*12*steps, {"kernel": compiled_integrand, "numpy": lambda f=plain, z=points: f(z)}
+
+
 def cells(baseline, paths=PATHS):
     """Name, path-fixings and jobs of every cell of the grid."""
     for m in FIXINGS:
@@ -186,6 +213,7 @@ def cells(baseline, paths=PATHS):
     yield "threads-52", n*52, {f"{t} threads": lambda t=t: compiled(native._ext, contract, n, "iid", 0., 0., t)
                                for t in THREADS}
     yield from smooth_cells(paths[0]//16)
+    yield from qe_cells(paths[0]//16)
     yield "stages-52", paths[0]*52, {
         **{name: lambda s=s: native._ext.benchmark_stage(s, paths[0], 52) for s, name in enumerate(STAGES)},
         "whole": lambda: compiled(native._ext, contract, paths[0], "iid", 0., 0.)}

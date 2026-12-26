@@ -15,6 +15,7 @@ from mcpricing.conditioning import NODES, WEIGHTS, smoothed_remainder as numpy_r
 from mcpricing.gbm import AsianPut, GBM, path_summaries
 from mcpricing.heston import Heston
 from mcpricing.heston_paths import return_moments
+from mcpricing.smooth_qmc import heston_remainder
 
 
 def backends():
@@ -488,6 +489,70 @@ class SmoothedRemainderTests(unittest.TestCase):
         self.assertEqual(native.smoothed_remainder(100.0, 100.0, good[:, :0], good[:, :0], good[:, :0]).shape, (0,))
         with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
             native.smoothed_remainder(100.0, 100.0, good, good, good)
+
+
+@unittest.skipUnless(native.available(), "optional native extension mcpricing._native is not built")
+class QuadraticExponentialTests(unittest.TestCase):
+    TIMES = (0.1, 0.25, 0.5, 1.0)
+    # The variance of the second model often reaches zero, so most vectors mix the two branches.
+    MODELS = Heston(dividend=0.01), Heston(rate=0.0, v0=0.04, kappa=0.5, theta=0.04, xi=1.0, rho=-0.9)
+
+    def numpy_moments(self, model, normals):
+        pairs = return_moments(model, self.TIMES, (normals.shape[1],), normals.shape[2], None, "qe", normals)
+        return [np.array(x)[:, 0] for x in zip(*pairs)]
+
+    def kernel(self, model, normals, **options):
+        gaps = np.diff(self.TIMES, prepend=0.0)
+        return native._ext.qe_moments(model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi,
+                                      model.rho, gaps, normals, **options)
+
+    def test_equals_numpy(self):
+        rng = np.random.default_rng(5)
+        for model in self.MODELS:
+            for steps in (1, 3):
+                normals = rng.standard_normal((len(self.TIMES), steps, 1003))       # not a multiple of the tile
+                normals[0, 0, :6] = 0.0, -0.0, 6.7, -6.7, 9.0, -9.0
+                expected = self.numpy_moments(model, normals)
+                for backend in backends():
+                    with self.subTest(model=model, steps=steps, backend=backend):
+                        for got, value in zip(self.kernel(model, normals, backend=backend), expected):
+                            self.assertLess(np.max(np.abs(got - value)), 1e-12)
+
+    def test_layouts_and_threads(self):
+        normals = np.random.default_rng(6).standard_normal((len(self.TIMES), 2, 5000))
+        whole = native.qe_moments(self.MODELS[1], self.TIMES, normals)
+        reordered = np.ascontiguousarray(normals.transpose(2, 0, 1)).transpose(1, 2, 0)
+        for other in (native.qe_moments(self.MODELS[1], self.TIMES, normals, threads=3),
+                      native.qe_moments(self.MODELS[1], self.TIMES, reordered),
+                      native.qe_moments(self.MODELS[1], self.TIMES, np.asfortranarray(normals))):
+            for a, b in zip(whole, other):
+                self.assertTrue(np.array_equal(a, b))
+
+    def test_works_inside_the_smooth_qmc_remainder(self):
+        model = self.MODELS[0]
+        dimension, plain = heston_remainder(model, self.TIMES, (100.0,), steps=2)
+        _, compiled = heston_remainder(model, self.TIMES, (100.0,), steps=2,
+                                       moments=lambda z: native.qe_moments(model, self.TIMES, z))
+        z = np.random.default_rng(7).standard_normal((500, dimension))
+        self.assertAlmostEqual(compiled(z)[0].mean() / plain(z)[0].mean(), 1, delta=1e-11)
+
+    def test_errors(self):
+        good = np.zeros((len(self.TIMES), 1, 5))
+        for bad in (good[:2], good[:, 0], good[:, :0]):
+            with self.assertRaises(ValueError):
+                native.qe_moments(self.MODELS[0], self.TIMES, bad)
+        self.assertTrue(np.all(np.isnan(native.qe_moments(self.MODELS[0], self.TIMES, good * np.nan)[0])))
+        # Steps of 20 years with a positive correlation, too long in the quadratic and in the exponential branch.
+        for theta in (1.0, 0.01):
+            model = Heston(v0=theta, theta=theta, kappa=5.0, xi=0.5, rho=0.9)
+            with self.assertRaisesRegex(ValueError, "martingale"):
+                list(return_moments(model, (20.0,), (1,), 5, None, "qe", good[:1]))
+            for backend in backends():
+                with self.assertRaisesRegex(ValueError, "martingale"):
+                    native._ext.qe_moments(model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi,
+                                           model.rho, [20.0], good[:1], backend=backend)
+        with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
+            native.qe_moments(self.MODELS[0], self.TIMES, good)
 
 
 def decimal_remainder(spot, strike, means, sds, normals):

@@ -11,7 +11,8 @@ from .asian import (
     geometric_put,
     model_signature,
 )
-from .gbm import AsianPut, GBM
+from .gbm import AsianPut, GBM, validate_times
+from .heston import Heston
 
 try:
     from . import _native as _ext
@@ -211,4 +212,20 @@ def smoothed_remainder(
     ext = _require_native()
     return ext.smoothed_remainder(
         spot, strike, means, sds, normals, tolerance, _validate_int(threads, "Threads", 1, 1024)
+    )
+
+
+def qe_moments(model: Heston, fixing_times, normals, *, threads: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """Compiled qe scheme of heston_paths.return_moments on one time grid, driven by supplied normals.
+
+    ``normals`` has shape (fixings, steps per fixing interval, paths) and is not copied if it holds
+    doubles, whatever its strides, so the points of a Sobol' sequence can be used where they are.
+    Returns the means and the standard deviations of the log-returns given the variance path, each of
+    shape (fixings, paths): the arguments of smoothed_remainder. The function also fits the argument
+    ``moments`` of smooth_qmc.heston_remainder:  moments=lambda z: qe_moments(model, times, z).
+    """
+    ext = _require_native()
+    return ext.qe_moments(
+        model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+        np.diff(validate_times(fixing_times), prepend=0.0), normals, _validate_int(threads, "Threads", 1, 1024),
     )

@@ -130,6 +130,35 @@ void smoothed_remainder(const Kernel& kernel, const SmoothInput& input, size_t p
     });
 }
 
+QeStep qe_step(double rate, double dividend, double kappa, double theta, double xi, double rho, double gap,
+               size_t steps) {
+    const double h = gap / static_cast<double>(steps), decay = std::exp(-kappa * h);
+    const double spread = xi * xi * (1.0 - decay) / kappa;
+    QeStep s;
+    s.decay = decay;
+    s.shift = theta * (1.0 - decay);
+    s.variance_slope = spread * decay;
+    s.variance_shift = spread * 0.5 * s.shift;
+    s.c2 = 0.5 * h * (rho * kappa / xi - 0.5) + rho / xi;
+    s.half_noise = 0.25 * h * (1.0 - rho * rho);
+    s.moment = s.c2 + s.half_noise;
+    s.half_step = 0.5 * h;
+    s.growth = (rate - dividend) * gap;
+    return s;
+}
+
+void qe_moments(const Kernel& kernel, const QeInput& input, size_t paths, int threads, double* means, double* sds) {
+    constexpr size_t TASK = 8 * QE_TILE;  // paths
+    parallel_for((paths + TASK - 1) / TASK, threads, [&](uint64_t task) {
+        const size_t start = static_cast<size_t>(task) * TASK, end = std::min(paths, start + TASK);
+        for (size_t i = start; i < end; i += QE_TILE) {
+            if (!kernel.qe_moments(input, i, std::min(QE_TILE, end - i), means, sds, paths)) {
+                throw std::invalid_argument("The martingale correction does not exist for this step; use a smaller one.");
+            }
+        }
+    });
+}
+
 bool avx2_compiled() noexcept { return MCPRICING_HAS_AVX2_TU != 0; }
 
 bool cpu_has_avx2_fma() noexcept {

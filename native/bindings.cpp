@@ -141,6 +141,30 @@ Array smoothed(double spot, double strike, const Strided& means, const Strided& 
     return out;
 }
 
+py::tuple qe_moments_of(double rate, double dividend, double v0, double kappa, double theta, double xi, double rho,
+                        const std::vector<double>& gaps, const Strided& normals, int threads, const std::string& backend) {
+    constexpr ptrdiff_t size = sizeof(double);
+    if (normals.ndim() != 3 || normals.shape(0) != static_cast<ptrdiff_t>(gaps.size()) || normals.shape(1) == 0) {
+        throw std::invalid_argument("Normals must have shape (fixings, steps, paths).");
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (normals.strides(i) % size != 0) throw std::invalid_argument("Unsupported strides.");
+    }
+    const Kernel& kernel = find_kernel(backend);
+    const size_t steps = static_cast<size_t>(normals.shape(1)), paths = static_cast<size_t>(normals.shape(2));
+    std::vector<QeStep> intervals;
+    for (const double gap : gaps) intervals.push_back(qe_step(rate, dividend, kappa, theta, xi, rho, gap, steps));
+    const QeInput input{gaps.size(), steps, v0, 1.0 - rho * rho, intervals.data(), normals.data(),
+                        normals.strides(0) / size, normals.strides(1) / size, normals.strides(2) / size};
+    Array means({normals.shape(0), normals.shape(2)}), sds({normals.shape(0), normals.shape(2)});
+    double *to_means = means.mutable_data(), *to_sds = sds.mutable_data();
+    {
+        py::gil_scoped_release release;
+        qe_moments(kernel, input, paths, threads, to_means, to_sds);
+    }
+    return py::make_tuple(means, sds);
+}
+
 Array inv_norm_cdf(const Array& u, const std::string& backend) {
     const Kernel& kernel = find_kernel(backend);
     Array z(std::vector<py::ssize_t>(u.shape(), u.shape() + u.ndim()));
@@ -196,6 +220,8 @@ PYBIND11_MODULE(_native, m) {
     m.def("inv_norm_cdf", &inv_norm_cdf, arg("u"), arg("backend") = "auto");
     m.def("smoothed_remainder", &smoothed, arg("spot"), arg("strike"), arg("means"), arg("sds"), arg("normals"),
           arg("tolerance"), arg("threads") = 1, arg("backend") = "auto", arg("series") = true);
+    m.def("qe_moments", &qe_moments_of, arg("rate"), arg("dividend"), arg("v0"), arg("kappa"), arg("theta"), arg("xi"),
+          arg("rho"), arg("gaps"), arg("normals"), arg("threads") = 1, arg("backend") = "auto");
     m.def("philox4x32_10", [](uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t k0, uint32_t k1) {
         const PhiloxBlock r = philox4x32_10({{c0, c1, c2, c3}}, k0, k1);
         return py::make_tuple(r.c[0], r.c[1], r.c[2], r.c[3]);

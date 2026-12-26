@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kernel.hpp"
+#include "qe_kernel.hpp"
 #include "smooth_kernel.hpp"
 #include "vector_math.hpp"
 
@@ -235,7 +236,7 @@ struct PathKernel {
 
     static constexpr Kernel table(const char* name) {
         return {name, arithmetic, antithetic, both, both_from_normals, normals, inverse_normal,
-                SmoothKernel<Simd>::tile, stage};
+                SmoothKernel<Simd>::tile, QeKernel<Simd>::tile, stage};
     }
 };
 

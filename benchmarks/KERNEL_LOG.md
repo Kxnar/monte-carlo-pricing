@@ -176,3 +176,34 @@ of `v3` with these polynomials (under load, minima of 120 repeats).
 
 **An input NumPy cannot do.** With no variance left and log G = log K exactly, NumPy divides 0 by 0 and
 raises ArithmeticError for the whole array. The kernel treats G as known and returns 0.
+
+## The qe scheme for the Heston variance (stage 3b)
+
+Once the remainder is compiled, the variance path is what a Heston price waits for. NumPy needs, per path with 12
+fixings, 3797 cycles for the qe scheme with one step per fixing and 20384 with eight, against 390 for the compiled
+remainder. `native.qe_moments` is the qe scheme of `heston_paths.return_moments` on one grid, driven by normals that the
+caller supplies. They are read where they are, with any strides, so Sobol' points need no copy; `smoothed_remainder`
+reads its normals the same way. The scheme `exact` stays in NumPy: it draws noncentral chi-square numbers.
+
+Cycles per path and step, 4096 paths, 12 fixings, minima of 40 interleaved repeats (10 for NumPy and the scalar
+backend), **under load**. The largest difference of a mean or a standard deviation from NumPy was 5.1e-14:
+
+| Model | Steps per fixing | NumPy | scalar | AVX2 | NumPy / AVX2 |
+|---|---:|---:|---:|---:|---:|
+| default | 1 | 279.5 | 134.0 | 26.8 | 10.4 |
+| default | 4 | 227.1 | 127.9 | 21.0 | 10.8 |
+| B: v0 .0175, kappa 1.5768, theta .0398, xi .5751, rho -.5711 | 1 | 338.9 | 218.5 | 54.2 | 6.3 |
+| B | 4 | 263.3 | 176.7 | 41.1 | 6.4 |
+| C: v0 .04, kappa .5, theta .04, xi 1, rho -.9 | 1 | 368.3 | 265.4 | 50.6 | 7.3 |
+| C | 4 | 286.3 | 240.8 | 46.0 | 6.2 |
+
+In B and C many vectors mix paths of the two branches and must compute both.
+
+Tried and without effect: tiles of 32, 64, 256 and 512 paths (all within 2% of 128, which was kept).
+
+The whole integrand of `smooth_qmc.heston_remainder` with both parts compiled takes 2650 cycles per point instead of
+10249 with one step per fixing, and 5035 instead of 19080 with four: 3.9 and 3.8 times faster (under load). What is left is
+the matrix products and the reflection, which stay in NumPy.
+
+`smooth_qmc` and `conditioning` still call NumPy: the package must work without the extension, and switching them is a
+decision about their interface, not about the kernel.
