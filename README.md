@@ -24,7 +24,7 @@ For a 12-fixing Black-Scholes put, both methods reached a root mean square price
 | Geometric control | 4,000,000 | 0.0000778 |
 | Smoothed split | 1,024 | 0.0000858 |
 
-These are fixed budgets. A [paired benchmark](benchmarks/matched_accuracy.py) uses fresh seeds and reports a speed comparison only if both methods reach the target. The final timing run awaits a quiet machine. [Earlier measurements at targets both methods reached](results/frontier-v1/FINDINGS.md)
+A [paired benchmark](benchmarks/matched_accuracy.py) repeated both budgets with 32 fresh seeds on a quiet Ryzen 7 5700U, using NumPy on one thread. Both methods met the target again, with RMSEs of 0.0000912 and 0.0000762. **The geometric control took 1.55 s and the smoothed split 1.6 ms, a median paired ratio of about 950.** That ratio is for this one contract at these path counts. Neither count is the minimum needed, and the ratio does not carry over to other contracts. [Raw pairs](results/frontier-v1/matched-accuracy.json) · [Earlier measurements at targets both methods reached](results/frontier-v1/FINDINGS.md)
 
 ## Try it
 

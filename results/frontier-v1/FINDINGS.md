@@ -27,9 +27,11 @@ The simulations used 1,024, 4,096, 16,384 and 65,536 evaluation paths. The recur
 
 For the 12-fixing Black-Scholes put, [32 held-out pairs](held-out-prices.csv) gave price RMSEs of **0.0000778 for the control** at 4,000,000 evaluation paths and **0.0000858 for the smoothed split** at 1,024 paths. These are observed errors against 4.036811337992892, including any bias. The control budget was deliberately conservative. These results establish feasibility at both budgets, not minimum path counts.
 
-The price-only record uses runs 23,000–23,031 of `frontier.estimate` at commit `d73e5e5`, root seed 20261229, Python 3.13 and NumPy 2.5.5. It contains no timings. The [paired benchmark](../../benchmarks/matched_accuracy.py) is ready for a quiet machine. See [reproduction instructions](../REPRODUCE.md).
+The price-only record uses runs 23,000–23,031 of `frontier.estimate` at commit `d73e5e5`, root seed 20261229, Python 3.13 and NumPy 2.5.5. It contains no timings. See [reproduction instructions](../REPRODUCE.md).
 
-The script discards a warm-up, alternates the order over 32 pairs with new seeds and includes setup and the control pilot. It saves every price, sampling standard error and time. It reports median times and the median paired ratio only if both observed RMSEs meet the target. Final timing is pending.
+The script discards a warm-up, alternates the order over 32 pairs with new seeds and includes setup and the control pilot. It saves every price, sampling standard error and time. It reports median times and the median paired ratio only if both observed RMSEs meet the target.
+
+**Timing.** On a Ryzen 7 5700U with one BLAS thread, Python 3.13 and NumPy 2.5.5, at a one-minute load of about 1.2, [32 new pairs](matched-accuracy.json) gave RMSEs of 0.0000912 for the control and 0.0000762 for the smoothed split. The median times were 1.549 s and 1.634 ms. The median paired ratio was 948, with pairs between 900 and 974. This compares two fixed budgets on one contract. The control budget is conservative, so the ratio of the shortest times to reach the target may be smaller.
 
 At the finest Black-Scholes settings the recursion repeats the reference calculation. Zero difference there only confirms agreement. The smallest Heston differences are comparable to the changes seen when refining the reference grid.
 
