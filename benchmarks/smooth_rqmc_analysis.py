@@ -64,6 +64,41 @@ def accuracy_rows(record, rng):
     return rows
 
 
+def gain_rows(record, rng):
+    """RMSE of independent paths over RMSE of scrambled points at equal n, same method, 95% bootstrap interval."""
+    cells = {(c["strike"], c["method"], c["source"], c["n"]): np.array(c["errors"]) for c in record["cells"]}
+    best = "pca" if any(source == "pca" for _, _, source, _ in cells) else "rqmc"
+    rmse = lambda e: np.sqrt((e**2).mean(axis=-1))
+    rows = []
+    for (strike, method, source, n), mc in cells.items():
+        if source == "mc":
+            q = cells[strike, method, best, n]
+            draw = lambda e: rmse(e[rng.integers(0, len(e), (BOOTSTRAPS, len(e)))])
+            low, high = np.quantile(draw(mc) / draw(q), (.025, .975))
+            rows.append({"strike": strike, "method": method, "n": n, "mc": float(rmse(mc)), "rqmc": float(rmse(q)),
+                         "gain": float(rmse(mc) / rmse(q)), "interval": [float(low), float(high)]})
+    return rows
+
+
+def timing_rows(record, gains):
+    """Median seconds, and efficiency: MSE times seconds of the first method over that of the second.
+
+    MSE from the accuracy part at the same n; an efficiency above 1 favours the scrambled points.
+    """
+    seconds = {(c["case"], c["n"], c["method"], c["source"]): np.quantile(c["seconds"], (.25, .5, .75)).tolist()
+               for c in record["cells"]}
+    rows = []
+    for (case, n, method, source), quartiles in seconds.items():
+        row = {"case": case, "n": n, "method": method, "source": source, "quartiles": quartiles}
+        if source == "rqmc":
+            errors = {g["method"]: g for g in gains[case] if g["n"] == n and g["strike"] == record["strike"]}
+            cost = lambda m, s: errors[m][s]**2 * seconds[case, n, m, s][1]
+            row["over_own_mc"] = cost(method, "mc") / cost(method, "rqmc")
+            row["over_control_mc"] = cost("control", "mc") / cost(method, "rqmc")
+        rows.append(row)
+    return rows
+
+
 def pilot_choice(pilots):
     """Geometric mean over the cases of the standard deviation of each setting."""
     out = {}
@@ -123,6 +158,23 @@ def markdown(s):
                 lines.append(f"| {r['method']} | {r['source']} | " + " | ".join(f"{v:.2e}" for v in r["rmse"])
                              + f" | {r['sd'][-1]:.2e} | {slope_text(r)} |")
             lines.append("")
+    lines += ["## RMSE gain of scrambled points over independent paths, same method, equal n", "",
+              "| case | K | method | n | MC | RQMC | gain [95%] |", "|---|---|---|---|---|---|---|"]
+    for case, rows in s["gain"].items():
+        lines += [f"| {case} | {r['strike']:g} | {r['method']} | {r['n']} | {r['mc']:.2e} | {r['rqmc']:.2e} | "
+                  f"{r['gain']:.1f} [{r['interval'][0]:.1f}, {r['interval'][1]:.1f}] |"
+                  for r in rows if r["n"] in (1024, 4096, 16384)]
+    lines.append("")
+    if s["timings"]:
+        lines += ["## Seconds for 32 observations, K = 100: median [quartiles]", "",
+                  "| case | n | method | source | seconds | efficiency over own MC | over control MC |",
+                  "|---|---|---|---|---|---|---|"]
+        for r in s["timings"]:
+            low, median, high = r["quartiles"]
+            ratios = " | ".join(f"{r[k]:.1f}" if k in r else "" for k in ("over_own_mc", "over_control_mc"))
+            lines.append(f"| {r['case']} | {r['n']} | {r['method']} | {r['source']} | {median:.4f} "
+                         f"[{low:.4f}, {high:.4f}] | {ratios} |")
+        lines.append("")
     if s["bias"]:
         lines += ["## Time-stepping bias of the Heston remainder", "",
                   "| case | scheme | K | steps | bias | standard error | minus 4 steps | standard error |",
@@ -182,10 +234,15 @@ def main():
     parser.add_argument("folder", type=Path)
     folder = parser.parse_args().folder
     rng = np.random.default_rng(BOOTSTRAP_SEED)
+    accuracy = load(folder, "accuracy")
     summary = {"frozen_widening": [WIDENED, SCALE], "pilot": pilot_choice(load(folder, "pilot")),
-               "accuracy": {c: accuracy_rows(r, rng) for c, r in load(folder, "accuracy").items()},
+               "accuracy": {c: accuracy_rows(r, rng) for c, r in accuracy.items()},
+               "gain": {c: gain_rows(r, rng) for c, r in accuracy.items()},
                "bias": {c: {"rows": r["rows"], "table_error": r["table_error"]} for c, r in load(folder, "bias").items()},
                "coverage": {c: coverage_rows(r) for c, r in load(folder, "coverage").items()}}
+    timings = folder / "timings.json"
+    summary["timings"] = (timing_rows(json.loads(timings.read_text(encoding="utf-8")), summary["gain"])
+                          if timings.exists() else [])
     (folder / "summary.json").write_text(json.dumps(summary, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     (folder / "summary.md").write_text(markdown(summary), encoding="utf-8", newline="\n")
     if {"monthly-K100", "B"} <= set(summary["accuracy"]):

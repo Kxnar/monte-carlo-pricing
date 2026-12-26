@@ -322,7 +322,7 @@ def main():
     run, cases = PARTS[args.part]
     args.output.mkdir(parents=True, exist_ok=True)
     for case in args.cases or cases:
-        save(args.output, f"{args.part}-{case}", lambda: run(case), HASHES)
+        save(args.output, f"{args.part}-{case}", lambda: {"root_seed": ROOT_SEED, **run(case)}, HASHES)
 
 
 if __name__ == "__main__":
