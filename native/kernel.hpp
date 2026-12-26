@@ -56,6 +56,16 @@ struct SmoothInput {
     Matrix means, sds, normals;
 };
 
+// The arguments of split_greeks.remainder_derivatives.
+struct GreeksInput {
+    size_t fixings;
+    double log_moneyness;
+    double strike;
+    double tolerance;
+    bool series;
+    Matrix means, sds, normals, scale_means, scale_sds;
+};
+
 constexpr size_t SMOOTH_TILE = 32;  // paths per call of smoothed_remainder
 
 // One variance step of the qe scheme, the same for all steps of a fixing interval. The names are
@@ -96,6 +106,9 @@ struct Kernel {
     // Paths offset .. offset + n - 1 of the remainder, n <= SMOOTH_TILE. `work` holds
     // 3 SMOOTH_TILE fixings doubles, aligned to 32 bytes. False if Newton's method fails.
     bool (*smoothed_remainder)(const SmoothInput&, size_t offset, size_t n, double* work, double* out);
+    // Four rows (value, d/du, d2/du2, scale), each of length `row_stride`. `work` holds
+    // 5 SMOOTH_TILE fixings doubles, aligned to 32 bytes. False if Newton's method fails.
+    bool (*remainder_derivatives)(const GreeksInput&, size_t offset, size_t n, double* work, double* out, size_t row_stride);
     // Conditional means and standard deviations of the log-returns of paths offset .. offset + n - 1 in
     // rows of length `row`, n <= QE_TILE. False if a step is too long for the martingale correction.
     bool (*qe_moments)(const QeInput&, size_t offset, size_t n, double* means, double* sds, size_t row);

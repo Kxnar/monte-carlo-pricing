@@ -122,30 +122,33 @@ struct SmoothKernel {
     static bool live(const Paths& p, V top, typename Simd::Mask ignore, double tolerance, V& value) noexcept {
         V c[DEGREE + 1], beta;
         p.template expand<DEGREE, true>(top, c, beta);
-        // Newton for A(top + d) = 1. A is convex, so the steps go down and never pass the root. The
-        // error after a step is about r / 2 (step / d)^2, and it enters the value squared.
+        // On [-0.25 / beta, 0] every term T_10(-u) has strictly positive first and second derivatives,
+        // so P_10 is strictly increasing and convex there. It has a root in [-0.25 / beta, 0] iff
+        // P_10(-0.25 / beta) <= 0 (which also excludes overflow/NaN in c and guarantees the true
+        // root satisfies beta * |d| <= 0.25 with relative truncation error <= 0.25^10 e^0.25 / 11! < 3.1e-14).
+        const V bound = Simd::splat(-0.25) / beta;
+        if (!Simd::all(Simd::less_equal(taylor(c, bound), Simd::zero()) | ignore)) {
+            return direct(p, top, ignore, tolerance, value);
+        }
         const V root = Simd::sqrt(Simd::max(Simd::zero(), Simd::fnmadd(Simd::splat(4.0) * c[0], c[2], c[1] * c[1])));
-        V d = Simd::splat(-2.0) * c[0] / (c[1] + root);  // where the parabola through the first terms is zero
+        V d = Simd::max(Simd::splat(-2.0) * c[0] / (c[1] + root), bound);
         for (int i = 0; i < 6; ++i) {
             const V step = taylor(c, d) / taylor_slope(c, d);
             d = d - step;
             if (Simd::all(Simd::less_equal(Simd::abs(step), Simd::splat(-1e-4) * d) | ignore)) break;
         }
-        if (Simd::all(Simd::less_equal(Simd::abs(d * beta), Simd::splat(0.25)) | ignore)) {
-            value = integrate(top + d, top, [&](V x) { return taylor(c, x - top); });
-            return true;
-        }
-        return direct(p, top, ignore, tolerance, value);
+        value = integrate(top + d, top, [&](V x) { return taylor(c, x - top); });
+        return true;
     }
 
-    // The method of conditioning.py: Newton on log A, one more step once A - 1 < tolerance.
+    // The method of conditioning.py: Newton on log A, one more step once |A - 1| <= tolerance.
     static bool direct(const Paths& p, V top, typename Simd::Mask ignore, double tolerance, V& value) noexcept {
         V low = top, a[2], beta;
         for (int i = 0; i < 50; ++i) {
             p.template expand<1, false>(low, a, beta);
             const V average = a[0] + Simd::splat(1.0);
-            low = low - M::log(average) * average / a[1];
-            if (Simd::all(Simd::less_equal(a[0], Simd::splat(tolerance)) | ignore)) {
+            low = low - M::log(average) * (average / a[1]);
+            if (Simd::all(Simd::less_equal(Simd::abs(a[0]), Simd::splat(tolerance)) | ignore)) {
                 value = integrate(low, top, [&](V x) {
                     V excess[1];
                     p.template expand<0, false>(x, excess, beta);

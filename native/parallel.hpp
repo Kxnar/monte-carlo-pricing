@@ -30,17 +30,24 @@ void parallel_for(uint64_t tasks, int threads, const Work& work, const Start& st
         }
     };
     const uint64_t helpers = std::min<uint64_t>(threads > 1 ? threads - 1 : 0, tasks > 0 ? tasks - 1 : 0);
-    std::vector<std::thread> pool;
-    pool.reserve(static_cast<size_t>(helpers));
+    struct JoinGuard {
+        std::vector<std::thread> pool;
+        ~JoinGuard() {
+            for (auto& thread : pool) {
+                if (thread.joinable()) thread.join();
+            }
+        }
+    } guard_pool;
+    guard_pool.pool.reserve(static_cast<size_t>(helpers));
     for (uint64_t t = 0; t < helpers; ++t) {
         try {
-            pool.push_back(start(worker));
+            guard_pool.pool.push_back(start(worker));
         } catch (const std::system_error&) {
             break;
         }
     }
     worker();
-    for (auto& thread : pool) thread.join();
+    for (auto& thread : guard_pool.pool) thread.join();
     if (error) std::rethrow_exception(error);
 }
 

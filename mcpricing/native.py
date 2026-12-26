@@ -25,6 +25,18 @@ def available() -> bool:
     return _ext is not None
 
 
+def use_native(backend: str) -> bool:
+    """Resolve ``backend`` in {"auto", "numpy", "native"} to whether compiled code should run."""
+    if backend == "numpy":
+        return False
+    if backend == "native":
+        _require_native()
+        return True
+    if backend == "auto":
+        return _ext is not None
+    raise ValueError("Backend must be auto, numpy or native.")
+
+
 def _require_native():
     if _ext is None:
         raise RuntimeError(
@@ -215,6 +227,26 @@ def smoothed_remainder(
     )
 
 
+def remainder_derivatives(
+    spot: float,
+    strike: float,
+    means,
+    sds,
+    normals,
+    scale_means,
+    scale_sds,
+    *,
+    tolerance: float = 1e-7,
+    threads: int = 1,
+) -> np.ndarray:
+    """Compiled split_greeks.remainder_derivatives: shape (4, paths) for value, d/du, d2/du2, scale."""
+    ext = _require_native()
+    return ext.remainder_derivatives(
+        spot, strike, means, sds, normals, scale_means, scale_sds, tolerance,
+        _validate_int(threads, "Threads", 1, 1024),
+    )
+
+
 def qe_moments(model: Heston, fixing_times, normals, *, threads: int = 1) -> tuple[np.ndarray, np.ndarray]:
     """Compiled qe scheme of heston_paths.return_moments on one time grid, driven by supplied normals.
 
@@ -229,3 +261,89 @@ def qe_moments(model: Heston, fixing_times, normals, *, threads: int = 1) -> tup
         model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
         np.diff(validate_times(fixing_times), prepend=0.0), normals, _validate_int(threads, "Threads", 1, 1024),
     )
+
+
+def heston_known_part(model: Heston, contract: AsianPut, *, tolerance: float = 1e-9) -> float:
+    """Compiled conditioning.heston_known_part using the same Riccati recursion and sinh quadrature."""
+    ext = _require_native()
+    out = ext.heston_known_parts(
+        model.spot, model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+        list(contract.fixing_times), contract.maturity, [contract.strike], tolerance, False,
+    )
+    return float(out[0])
+
+
+def heston_known_parts(model: Heston, fixing_times, strikes, *, maturity: float | None = None,
+                       tolerance: float = 1e-9) -> np.ndarray:
+    """Compiled heston_known_part for multiple strikes sharing one frequency evaluation."""
+    ext = _require_native()
+    times = validate_times(fixing_times)
+    mat = float(times[-1]) if maturity is None else float(maturity)
+    return np.asarray(
+        ext.heston_known_parts(
+            model.spot, model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+            list(times), mat, [float(k) for k in strikes], tolerance, False,
+        ),
+        dtype=np.float64,
+    )
+
+
+def heston_known_derivatives(model: Heston, contract: AsianPut, *, tolerance: float = 1e-9) -> np.ndarray:
+    """Compiled (value, d/d(log S0), d2/d(log S0)^2) of the Heston known part in one Fourier integral."""
+    ext = _require_native()
+    return np.asarray(
+        ext.heston_known_parts(
+            model.spot, model.rate, model.dividend, model.v0, model.kappa, model.theta, model.xi, model.rho,
+            list(contract.fixing_times), contract.maturity, [contract.strike], tolerance, True,
+        ),
+        dtype=np.float64,
+    )
+
+
+def heston_block(model: Heston, fixing_times, steps: int, n: int, rng, scheme: str):
+    """Draw one block of (means, sds, normals) in the exact RNG order of conditioning.price_heston_asian."""
+    times = validate_times(fixing_times)
+    gaps = np.diff(times, prepend=0.0)
+    m = len(gaps)
+    if scheme == "qe":
+        vz, normals = np.empty((m, steps, n)), np.empty((m, n))
+        for k in range(m):
+            rng.standard_normal(out=vz[k])
+            rng.standard_normal(out=normals[k])
+        means, sds = qe_moments(model, times, vz)
+        return means, sds, normals
+    if scheme == "exact":
+        means, sds, normals = np.empty((m, n)), np.empty((m, n)), np.empty((m, n))
+        v, nonc = np.full(n, model.v0), np.empty(n)
+        tilt, indep = model.rho / model.xi, 1.0 - model.rho**2
+        carry, df = model.rate - model.dividend, 4.0 * model.kappa * model.theta / model.xi**2
+        for k in range(m):
+            gap = float(gaps[k])
+            h = gap / steps
+            decay = math.exp(-model.kappa * h)
+            scale = model.xi**2 * (1.0 - decay) / (4.0 * model.kappa)
+            factor = decay / scale
+            v0 = v.copy()
+            if steps == 1:
+                np.multiply(v, factor, out=nonc)
+                v_new = rng.noncentral_chisquare(df, nonc)
+                v_new *= scale
+                area = 0.5 * h * (v0 + v_new)
+                v = v_new
+            else:
+                area = 0.5 * h * v0
+                for i in range(steps):
+                    np.multiply(v, factor, out=nonc)
+                    v_new = rng.noncentral_chisquare(df, nonc)
+                    v_new *= scale
+                    v = v_new
+                    area += (0.5 * h if i == steps - 1 else h) * v
+            means[k] = carry * gap + tilt * (v - v0 - model.kappa * (model.theta * gap - area)) - 0.5 * area
+            np.multiply(area, indep, out=sds[k])
+            np.sqrt(sds[k], out=sds[k])
+            rng.standard_normal(out=normals[k])
+        return means, sds, normals
+    from .heston_paths import return_moments
+    parts = [(mean[0], sd[0], rng.standard_normal(n))
+             for mean, sd in return_moments(model, times, (steps,), n, rng, scheme)]
+    return tuple(np.array(x) for x in zip(*parts))

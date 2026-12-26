@@ -130,6 +130,21 @@ void smoothed_remainder(const Kernel& kernel, const SmoothInput& input, size_t p
     });
 }
 
+void remainder_derivatives(const Kernel& kernel, const GreeksInput& input, size_t paths, int threads, double* out) {
+    constexpr size_t TASK = 64 * SMOOTH_TILE;  // paths
+    parallel_for((paths + TASK - 1) / TASK, threads, [&](uint64_t task) {
+        std::vector<double> storage(5 * SMOOTH_TILE * input.fixings + 3);
+        double* work = storage.data();
+        while (reinterpret_cast<uintptr_t>(work) % 32 != 0) ++work;
+        const size_t start = static_cast<size_t>(task) * TASK, end = std::min(paths, start + TASK);
+        for (size_t i = start; i < end; i += SMOOTH_TILE) {
+            if (!kernel.remainder_derivatives(input, i, std::min(SMOOTH_TILE, end - i), work, out, paths)) {
+                throw std::domain_error("Newton's method for the edge of the band did not converge.");
+            }
+        }
+    });
+}
+
 QeStep qe_step(double rate, double dividend, double kappa, double theta, double xi, double rho, double gap,
                size_t steps) {
     const double h = gap / static_cast<double>(steps), decay = std::exp(-kappa * h);
