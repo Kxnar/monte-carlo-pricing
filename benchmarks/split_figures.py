@@ -109,12 +109,19 @@ def frontier(folder):
         for method in shown:
             part = [r for r in rows if r["method"] == method]
             colour, marker, _ = LINES[method]
+            if part[0]["rmse"] < 2e-9:                                   # below the axis from its first setting
+                axis.plot(part[0]["seconds"], 1e-9, marker=marker, color=colour, ms=7, clip_on=False, zorder=5)
+                axis.annotate(f"error {part[0]['rmse']:.0e} after {1000*part[0]['seconds']:.2g} ms",
+                              (part[0]["seconds"], 1e-9), xytext=(7, 5), textcoords="offset points", fontsize=8,
+                              color="#666666")
+                continue
             axis.loglog([r["seconds"] for r in part], [max(r["rmse"], 1e-14) for r in part], color=colour,
                         marker=marker, lw=2, ms=5)
             axis.fill_between([r["seconds"] for r in part], [max(r["rmse_low"], 1e-14) for r in part],
                               [max(r["rmse_high"], 1e-14) for r in part], color=colour, alpha=.12, lw=0)
         axis.set_title(TITLES[name], fontsize=9.5, loc="left", color="#191919")
         axis.minorticks_off()
+        axis.set_ylim(1e-9, 100)
     for axis in axes[1]:
         axis.set_xlabel("seconds, set-up included")
     for axis in axes[:, 0]:

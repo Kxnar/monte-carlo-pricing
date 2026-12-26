@@ -24,7 +24,18 @@ On the left the lines are predictions with nothing fitted, and the points are si
 
 [All 19 contracts with standard errors](results/split-v1/FINDINGS.md).
 
-Variance per path is not the whole cost. A smoothed path takes longer than a plain one, and the known part has to be computed first. Timings that include both are being recorded.
+**The gain in time.** A smoothed path takes longer than a plain one, and the known part has to be computed first. This table includes everything. It gives the seconds to an error of 0.0001, on one thread:
+
+| Contract | Price | Plain | Textbook control | Split, smoothed | Deterministic |
+|---|---:|---:|---:|---:|---:|
+| Black-Scholes, 12 dates, at the money | 4.04 | (782) | (0.47) | 0.0015 | 0.0016 |
+| Black-Scholes, 52 dates, high volatility | 16.31 | (over 1 h) | (263) | (4.3) | 0.014 |
+| Heston B, at the money | 3.37 | (over 1 h) | (15) | 0.0093 | 0.88 |
+| Heston B, strike 80 | 0.22 | (367) | (6) | 0.08 | 0.9 |
+| Heston C, at the money | 3.28 | (over 1 h) | (54) | 0.011 | 4.6 |
+| Heston C, strike 80 | 0.79 | (2,372) | (24) | (0.21) | 4.3 |
+
+Brackets are extrapolated from runs of up to 65,536 paths. So the textbook control is enough for an error of about 0.001, which it reaches within 0.6 seconds in five of these six contracts. For smaller errors the smoothed split is 60 to 5,000 times faster. [All errors and methods, with a figure](results/frontier-v1/FINDINGS.md).
 
 None of the building blocks is new. The split is due to Curran (1994), and Dingeç, Sak and Hörmann (2015) combine a control variate with this kind of smoothing for Heston and other models. What I did is derive the scaling and its constants, implement the method and the references it is judged by, and measure where each one wins.
 
@@ -49,8 +60,8 @@ The first mean is a few normal probabilities under Black-Scholes and one Fourier
 
 ## Where it does not work
 
-- Under Black-Scholes, simulation is not needed at all. A deterministic recursion prices twelve fixings in about 20 ms, to about 13 digits.
-- The Heston model has a deterministic price here too, for one contract at a time. It takes seconds and has more settings to get wrong. It serves as the reference that every simulation error is measured against.
+- Under Black-Scholes, simulation is not needed at all. A deterministic recursion prices the 12-date contract in 1.6 ms with an error of 3e-10.
+- The Heston model has a deterministic price here too. It takes 0.9 to 4.6 seconds and has more settings to get wrong, but below an error of about 0.00001 it is the fastest method. Every simulation error here is measured against it.
 - Without the smoothing, the split's error bar cannot be trusted in small samples. In the worst contract only one path in 9,500 reaches the remainder, and a 95% interval from 256 paths holds 2% of the time. [Smoothing repairs most of this](results/split-v1/FINDINGS.md), but far out of the money with a violent variance a 256-path interval still holds only 73% of the time.
 
 ## Try it

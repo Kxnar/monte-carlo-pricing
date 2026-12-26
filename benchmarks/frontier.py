@@ -2,6 +2,7 @@
 
     python benchmarks/frontier.py run --output DIR [--problems B-100 ...]
     python benchmarks/frontier.py table --output DIR
+    python benchmarks/frontier.py targets --output DIR
 
 One run prices one contract from nothing: exact means, pilot, simulation. Its time
 is the sum, and the part spent before the evaluation paths is stored separately.
@@ -144,17 +145,67 @@ def summarise(record):
     return out
 
 
+def time_to(summary, target):
+    """Method -> (seconds to a root-mean-square error of target, whether that is inside the measured range).
+
+    Simulations: the error is c/sqrt(paths) with c from all runs of the method, at least the smallest
+    budget; beyond the largest budget the time after set-up grows in proportion to the paths. Sobol' points:
+    interpolated between budgets, None when no budget is accurate enough. Recursion: the first
+    setting that is accurate enough. A time-stepping bias near the target is not modelled.
+    """
+    out = {}
+    for method in (*METHODS, "recursion"):
+        part = [r for r in summary if r["method"] == method]
+        budgets, seconds, errors = (np.array([r[k] for r in part]) for k in ("budget", "seconds", "rmse"))
+        if method == "recursion":
+            good = [(t, True) for t, e in zip(seconds, errors) if e <= target]
+            out[method] = good[0] if good else None
+        elif method == "rqmc":
+            errors = np.minimum.accumulate(errors)
+            out[method] = None if errors[-1] > target else (
+                float(np.exp(np.interp(-math.log(target), -np.log(errors), np.log(seconds)))), True)
+        else:
+            paths = max(np.mean(budgets*errors**2)/target**2, budgets[0])
+            if paths <= budgets[-1]:
+                out[method] = float(np.exp(np.interp(math.log(paths), np.log(budgets), np.log(seconds)))), True
+            else:
+                setup = part[-1]["setup_seconds"]
+                out[method] = setup+(seconds[-1]-setup)*paths/budgets[-1], False
+    return out
+
+
+def targets_table(records, targets=(1e-2, 1e-3, 1e-4, 1e-5)):
+    """Markdown: seconds to each error; a value in brackets needs more paths than were run."""
+    def cell(entry):
+        if entry is None:
+            return "not reached"
+        text = f"{entry[0]:,.0f}" if entry[0] >= 99.5 else f"{entry[0]:.2g}"
+        if entry[0] > 3600:
+            text = "over 1 h"
+        return text if entry[1] else f"({text})"
+    print("| contract | error | " + " | ".join((*METHODS, "recursion")) + " |\n|" + "---|"*(len(METHODS)+3))
+    for record in records:
+        summary = summarise(record)
+        for target in targets:
+            print(f"| {record['problem']} | {target:.0e} | " + " | ".join(map(cell, time_to(summary, target).values())) + " |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stage", choices=("run", "table"))
+    parser.add_argument("stage", choices=("run", "table", "targets"))
     parser.add_argument("--problems", nargs="+", choices=PROBLEMS, default=list(PROBLEMS))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    for name in args.problems:
-        if args.stage == "run":
+    if args.stage == "run":
+        for name in args.problems:
             run(name, args.output)
-            continue
-        for r in summarise(json.loads((args.output/f"frontier-{name}.json").read_text(encoding="utf-8"))):
+        return
+    records = [json.loads((args.output/f"frontier-{name}.json").read_text(encoding="utf-8")) for name in args.problems]
+    if args.stage == "targets":
+        targets_table(records)
+        return
+    for record in records:
+        for r in summarise(record):
             print(f"{r['problem']:13s} {r['method']:10s} {r['budget']:7d} rmse {r['rmse']:.2e} [{r['rmse_low']:.1e}, "
                   f"{r['rmse_high']:.1e}] se {r['mean_standard_error']:.1e} | {r['seconds']:.4f} s "
                   f"[{r['seconds_low']:.4f}, {r['seconds_high']:.4f}] setup {r['setup_seconds']:.4f} cpu {r['cpu_seconds']:.4f}")
