@@ -212,7 +212,8 @@ def report(folder):
           + " | ".join(f"{g}, {m}" for g in GREEKS for m in METHODS)+" |\n|---|"+"---:|"*12)
     for _, title, rows in families:
         x, y = np.log([r["ratio"] for r in rows]), np.log([r["gains"] for r in rows]).reshape(len(rows), -1)
-        print(f"| {title} | "+" | ".join(f"{b:.2f}" for b in np.polyfit(x, y, 1)[0])+" |")
+        print(f"| {title} | "+" | ".join(f"{b:.2f}" if seen else "none" for b, seen in
+                                         zip(np.polyfit(x, y, 1)[0], np.all(y > math.log(1e-9), axis=0)))+" |")
     checked = [(name in GBM_CASES, r["steps"], r["z"], np.subtract(r["estimate"], r["reference"])/r["reference"])
                for name in CASES for r in load("accuracy", name)["rows"]]
     print("\nAgainst the references: largest |z|, number beyond 1.96, mean square of z, largest relative difference")
@@ -229,7 +230,8 @@ def report(folder):
     r = load("again", "B")
     print(f"\nCase B, strike 80, 4 steps, {len(r['z'])} new seeds: z of the pooled estimate "
           +", ".join(f"{g} {z:+.2f}" for g, z in zip(GREEKS, r["pooled"])))
-    held = [(name, r["strike"], r["coverage"]) for name in CASES for r in load("coverage", name)["rows"]]
+    held = [(name, r["strike"], r["coverage"]) for name in CASES
+            if (folder/f"coverage-{name}.json").exists() for r in load("coverage", name)["rows"]]       # D was not finished
     print("\nCoverage of 95% intervals, % \n\n| case | strike | "+" | ".join(f"{g}, {n}" for n in SIZES for g in GREEKS)+" |\n|---|"+"---:|"*9)
     for name, strike, c in held:
         print(f"| {name} | {strike:.0f} | "+" | ".join(f"{100*x:.1f}" for row in c for x in row)+" |")

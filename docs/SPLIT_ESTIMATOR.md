@@ -125,7 +125,7 @@ Vega is taken with respect to a relative change of all volatilities. Under Hesto
 
 **Orders.** The smoothed remainder is `f D²/2`. A derivative in `u` divides its size by at most `s = √L`. The plain estimators of delta and gamma grow in the same way, so the gains stay of order `R⁴`. Multiplying the unsmoothed remainder by the likelihood-ratio weight of a shift of the first return is unbiased as well. It keeps the order `R³` with a worse constant.
 
-GREEK-NUMBERS
+**Measured.** Straight lines through the gains of the variance families have slope 0.87 to 1.28 in `R` for the control's delta and gamma, 2.8 to 3.4 for the split and 3.8 to 4.6 for the smoothed split. For Heston case B at the money the control gains a factor of 42 for delta and the smoothed split 859,000 ([all gains and checks](../results/split-greeks-v1/FINDINGS.md)).
 
 ## 6. What is unbiased, and for what
 
@@ -137,6 +137,7 @@ GREEK-NUMBERS
 
 - **The split without smoothing, in small samples.** If no path lands in the band, the sample variance is zero. The error bar can be trusted only when several dozen paths are expected there. In case C at strike 120 one path in 9,500 reaches it, and a 95% interval from 256 paths holds 2% of the time. Smoothing gives every path a positive value and repairs most of this ([measurements](../results/split-v1/FINDINGS.md)).
 - **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.
+- **Correlation close to ±1.** The last integral uses six Gauss-Legendre nodes. As `|ρ|` approaches one the normal density becomes narrow compared with the interval, and six nodes miss its peak. At `ρ = -0.999` this does not matter, at `-0.9999` it costs 3% of gamma in a two-date test ([check](../results/verify-greeks-v1/FINDINGS.md)).
 - **Long maturities.** `V` grows with `T`, the band widens and the gain falls.
 - **When a deterministic price is available.** The recursions of [REFERENCE_PRICES.md](REFERENCE_PRICES.md) overtake any simulation once a small enough error is wanted. Under GBM they win at every error level.
 - **Tried and not kept.** Sampling the variance from an exponentially tilted law handles the first problem in principle. Tilting a noncentral chi-square gives another one, so the weights are exact and cheap. In case C at strike 80 it cut the variance only about 3.5 times, at the price of a pilot run.

@@ -14,7 +14,13 @@ For an Asian option `R` is proportional to 1/(σ√T), so the control fades as v
 
 The points are simulations. The lines are predictions with nothing fitted, also in the two panels where the variance is random (the Heston model). Of 111 predictions, 98 are within a factor of 1.25 of the simulated gain, over gains from 9.6 to 360 billion. [The derivation](docs/SPLIT_ESTIMATOR.md) is short and says when the powers fail. [The predictions](results/gain-predictions-v1/FINDINGS.md) and [the simulations](results/scaling-law-v1/FINDINGS.md) are recorded separately.
 
-**The size of the gain.** This table counts how many times less variance each method has per path than plain Monte Carlo:
+**Delta and gamma are where the textbook method is weakest.** Differentiating the payoff leaves a jump at the strike, and the control has its jump in a slightly different place. Its gain drops from order `R²` to `R`. The smoothed split keeps `R⁴`. For Heston B at the money, the control cuts the variance of delta 42 times and the smoothed split 859,000 times.
+
+![Gains for price, delta, gamma and vega against R](results/split-greeks-v1/gains.svg)
+
+[Gains, checks and failures for the Greeks](results/split-greeks-v1/FINDINGS.md).
+
+**The size of the gain for the price.** This table counts how many times less variance each method has per path than plain Monte Carlo:
 
 | Contract | Textbook control | Split | Split, smoothed |
 |---|---:|---:|---:|
@@ -56,6 +62,7 @@ The first mean is a few normal probabilities under Black-Scholes and one Fourier
 
 - **Black-Scholes.** A backward recursion on a grid. It agrees with published tables to their last digit and with itself to 13 digits.
 - **Heston.** A recursion over the average and the variance, stable to between 3e-8 and 3e-12 when each numerical setting is refined. An independent simulation agrees in 42 comparisons.
+- **A second derivation.** Every reference formula was derived again without reading the code, and then compared. That found four errors in the references, now fixed, and limits that are still open: [references](results/verify-references-v1/FINDINGS.md), [Greeks](results/verify-greeks-v1/FINDINGS.md).
 - **QuantLib.** European and geometric Asian prices agree. Two things did not match at first. One of QuantLib's integrals stops too early by default in a hard case, which is worth 0.016 on a price of 3.50. And three of the five ten-year prices quoted in its tests differ from mine by more than simulation noise allows. I have not seen the paper they come from, so I cannot say why.
 
 [Derivations](docs/REFERENCE_PRICES.md) | [Recorded reference prices](results/heston-reference-v1/FINDINGS.md)
@@ -77,10 +84,21 @@ python examples/asian_under_heston.py
 
 This prices one option four ways and prints each price, its standard error and its time.
 
+To get the price and Greeks to an error of your choice:
+
+```sh
+mcpricing asian --strike 100 --error 0.0001
+```
+
+It picks the method, runs a pilot to find the number of paths, and prices from fresh ones. [In 6,961 recorded calls](results/target-error-v1/FINDINGS.md) the error was at or below the request in 49 of the 50 cells that gave an answer. The exception is the contract whose variance is carried by rare paths.
+
+If a C++ compiler is present, `pip` also builds a compiled version of the inner loops. It gives the same numbers up to rounding and makes whole prices 2 to 15 times faster ([measurements](results/native-kernel-v3/FINDINGS.md)). The timings above are from NumPy alone.
+
 ## The other studies
 
 | Question | Short answer |
 |---|---|
+| [Does the same ratio decide for baskets?](results/baskets-v1/FINDINGS.md) | Yes, with the same powers 2, 3 and 4, for baskets and for Asian options on baskets. For 30 equal assets with correlation 0.3, the smoothed split reaches an error of 0.001 in 0.004 seconds, the textbook control in 0.19. The law fails when the assets have very different prices or volatilities, or when the common variance is large. |
 | [What do Sobol' points add?](results/rqmc-v1/FINDINGS.md) | With the right path construction, 10.5 to 151 times less error than plain Monte Carlo at 1,024 points. Once both use the textbook control, 2.8 to 7.4 times. |
 | [And on top of the smoothed split?](results/rqmc-smooth-v1/FINDINGS.md) | Under Black-Scholes, another 35 to 93 times less error at 4,096 paths. Under Heston only 1.7 to 14 times, and where rare paths carry the variance the error bars are too narrow. |
 | [Is multilevel Monte Carlo still worth it under Heston?](results/heston-mlmc-v1/FINDINGS.md) | Not for the one-year contracts, down to an error of 0.001. Good controls remove the time-stepping error as well as the noise, so there is nothing left for more levels to do. In the hardest case, three controls save a factor of 77,000 and multilevel without them a factor of 7. |
