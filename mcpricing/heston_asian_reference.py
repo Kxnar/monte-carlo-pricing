@@ -23,7 +23,8 @@ mean-reversion speed (the argument behind Broadie and Kaya, 2006).
 The density behaves like w^nu near zero, nu = 2 kappa theta / xi^2 - 1, which is
 unbounded when the variance can reach zero. Gauss-Jacobi nodes in sqrt(w) carry
 that factor exactly. The put follows from F_1 by the same Fourier integral as in
-``heston.py``. Needs SciPy (Bessel functions, Jacobi nodes).
+``heston.py``: there the spot enters as S_0^z with z = 1/2 + iy, so each derivative
+in log S_0 is a factor z. Needs SciPy (Bessel functions, Jacobi nodes).
 """
 from dataclasses import dataclass
 import math
@@ -40,6 +41,8 @@ TOLERANCE = 1e-7            # in the two quantities below that are known exactly
 class HestonAsianReference:
     strikes: tuple
     prices: tuple
+    deltas: tuple
+    gammas: tuple
     mass_error: float         # |E[1] - 1| after the whole recursion
     forward_error: float      # relative error in E[average], known exactly
     settings: dict
@@ -170,14 +173,14 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
     scale = model.spot/m
     strikes = np.asarray(strikes, dtype=float)
     k = np.log(strikes/scale)
-    capped, start = np.zeros(len(strikes)), 0
+    capped, start = np.zeros((3, len(strikes))), 0       # E[min(m A, K)] and its derivatives in log S_0
     while start*h < frequency:
         y = h*np.arange(start, start+chunk)
-        F = first_transform(0.5+1j*y)
-        values = h*F/(y*y+0.25)
+        z = 0.5+1j*y
+        values = h*first_transform(z)/(y*y+0.25)*z**np.arange(3)[:, None]
         if start == 0:
-            values[0] *= 0.5
-        capped += (np.exp(-1j*np.multiply.outer(k, y)) @ values).real
+            values[:, 0] *= 0.5
+        capped += (values @ np.exp(-1j*np.multiply.outer(y, k))).real
         start += chunk
         if np.abs(values).max() < 1e-16*h:
             break
@@ -191,9 +194,11 @@ def heston_asian_put_references(model, fixing_times, strikes, *, half_range=3.0,
         raise ArithmeticError(
             f"The recursion misses the total probability by {mass_error:.1e} and the forward by "
             f"{forward_error:.1e}. Raise variance_nodes and frequency, or space the fixings out.")
+    discount = math.exp(-model.rate*times[-1])
+    value, first, second = discount*np.array([strikes-capped[0], -capped[1], -capped[2]])
     return HestonAsianReference(
-        strikes=tuple(map(float, strikes)),
-        prices=tuple(map(float, math.exp(-model.rate*times[-1])*(strikes-capped))),
+        strikes=tuple(map(float, strikes)), prices=tuple(map(float, value)),
+        deltas=tuple(map(float, first/model.spot)), gammas=tuple(map(float, (second-first)/model.spot**2)),
         mass_error=mass_error, forward_error=forward_error,
         settings=dict(half_range=half_range, frequency=frequency, variance_nodes=variance_nodes,
                       variance_max=variance_max, h=h))

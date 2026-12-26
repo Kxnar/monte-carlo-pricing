@@ -41,6 +41,16 @@ class HestonAsianReferenceTests(unittest.TestCase):
         self.assertLess(runs[1].mass_error, 1e-11)
         self.assertLess(runs[1].forward_error, 1e-11)
 
+    def test_delta_and_gamma_are_the_derivatives_of_the_price(self):
+        """P(S, K) scales with (S, K) together, so one run at five strikes gives five spots."""
+        h, strike, settings = .01, 103., dict(half_range=2.5, frequency=300.)
+        moves = np.exp(h*np.array([-2, -1, 0, 1, 2]))
+        run = heston_asian_put_references(Heston(), (.25, .5, 1.), tuple(strike/moves), **settings)
+        p = np.array(run.prices)*moves
+        first, second = np.array([1, -8, 0, 8, -1]) @ p/(12*h), np.array([-1, 16, -30, 16, -1]) @ p/(12*h*h)
+        self.assertAlmostEqual(run.deltas[2], first/100, delta=1e-5)
+        self.assertAlmostEqual(run.gammas[2], (second-first)/100**2, delta=1e-6)
+
     def test_two_fixings_against_simulation_free_bounds_and_order(self):
         """The arithmetic put is below the geometric put, and convex and
         increasing in the strike."""
