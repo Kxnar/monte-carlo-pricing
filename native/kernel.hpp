@@ -40,6 +40,24 @@ struct Draws {
     uint32_t stream;
 };
 
+// A matrix (fixings, paths) with its strides in doubles; column = 0 repeats one value per row.
+struct Matrix {
+    const double* data;
+    ptrdiff_t row, column;
+};
+
+// The arguments of conditioning.smoothed_remainder.
+struct SmoothInput {
+    size_t fixings;
+    double log_moneyness;  // log(spot / strike)
+    double strike;
+    double tolerance;
+    bool series;           // false: never use the Taylor series, for comparison
+    Matrix means, sds, normals;
+};
+
+constexpr size_t SMOOTH_TILE = 32;  // paths per call of smoothed_remainder
+
 // Everything one instruction set provides. n <= CHUNK where Draws are used.
 struct Kernel {
     const char* name;
@@ -55,6 +73,9 @@ struct Kernel {
     // The normals behind the paths, shape (n, fixings).
     void (*normals)(const Draws&, size_t n, size_t fixings, double* out);
     void (*inverse_normal)(const double* u, double* z, size_t n);
+    // Paths offset .. offset + n - 1 of the remainder, n <= SMOOTH_TILE. `work` holds
+    // 3 SMOOTH_TILE fixings doubles, aligned to 32 bytes. False if Newton's method fails.
+    bool (*smoothed_remainder)(const SmoothInput&, size_t offset, size_t n, double* work, double* out);
     // Profiling: a sum over uniforms (0), normals (1) or exponentials (2).
     double (*stage)(int stage, size_t paths, size_t fixings);
 };

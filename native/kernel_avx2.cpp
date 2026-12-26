@@ -131,6 +131,16 @@ struct Avx2Simd {
         Vec operator/(Vec o) const noexcept { return {_mm256_div_pd(v, o.v)}; }
     };
 
+    struct Mask {
+        __m256d v;
+        Mask operator|(Mask o) const noexcept { return {_mm256_or_pd(v, o.v)}; }
+    };
+    static Mask less_equal(Vec a, Vec b) noexcept { return {_mm256_cmp_pd(a.v, b.v, _CMP_LE_OQ)}; }
+    static Vec select(Mask m, Vec a, Vec b) noexcept { return {_mm256_blendv_pd(b.v, a.v, m.v)}; }
+    static bool all(Mask m) noexcept { return _mm256_movemask_pd(m.v) == 15; }
+    static bool any(Mask m) noexcept { return _mm256_movemask_pd(m.v) != 0; }
+    static Vec abs(Vec a) noexcept { return {_mm256_andnot_pd(_mm256_set1_pd(-0.0), a.v)}; }
+
     struct Keys {
         __m256i rk0[10];
         __m256i rk1[10];
@@ -152,6 +162,7 @@ struct Avx2Simd {
     static Vec zero() noexcept { return {_mm256_setzero_pd()}; }
     static Vec splat(double x) noexcept { return {_mm256_set1_pd(x)}; }
     static Vec load(const double* p) noexcept { return {_mm256_load_pd(p)}; }
+    static Vec loadu(const double* p) noexcept { return {_mm256_loadu_pd(p)}; }
     static void store(double* p, Vec x) noexcept { _mm256_store_pd(p, x.v); }
     static Vec fmadd(Vec a, Vec b, Vec c) noexcept { return {_mm256_fmadd_pd(a.v, b.v, c.v)}; }
     static Vec max(Vec a, Vec b) noexcept { return {_mm256_max_pd(a.v, b.v)}; }

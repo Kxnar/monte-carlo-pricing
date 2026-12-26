@@ -1,5 +1,7 @@
 """Tests for the optional compiled C++17 Asian put kernel."""
 from dataclasses import replace
+from decimal import Decimal, localcontext
+from itertools import accumulate
 import math
 import statistics
 import unittest
@@ -9,7 +11,10 @@ import numpy as np
 
 from mcpricing import native
 from mcpricing.asian import ControlFit, fit_control as py_fit_control, geometric_put, price_asian as py_price_asian
+from mcpricing.conditioning import NODES, WEIGHTS, smoothed_remainder as numpy_remainder
 from mcpricing.gbm import AsianPut, GBM, path_summaries
+from mcpricing.heston import Heston
+from mcpricing.heston_paths import return_moments
 
 
 def backends():
@@ -406,6 +411,108 @@ class NativeKernelTests(unittest.TestCase):
         for bad_seed in (-1, True):
             with self.assertRaises(ValueError):
                 native.price_asian(self.model, self.monthly, n_paths=100, seed=bad_seed)
+
+
+@unittest.skipUnless(native.available(), "optional native extension mcpricing._native is not built")
+class SmoothedRemainderTests(unittest.TestCase):
+    MONTHLY = tuple((i + 1) / 12 for i in range(12))
+    ROUGH = Heston(rate=0.0, v0=0.04, kappa=0.5, theta=0.04, xi=1.0, rho=-0.9)
+
+    def law(self, model, times, n, rng):
+        return [np.array(x)[:, 0] for x in zip(*return_moments(model, times, (1,), n, rng, "exact"))]
+
+    def compare(self, spot, strike, means, sds, normals, tolerance=2e-11):
+        expected = numpy_remainder(spot, strike, means, sds, normals)
+        for backend in backends():
+            got = native._ext.smoothed_remainder(spot, strike, means, sds, normals, 1e-7, 1, backend)
+            # NumPy's rounding is relative to A(top) - 1, about the square root of the value, not to the value.
+            scale = np.sqrt(expected * expected.mean()) + expected.mean() * 1e-3 + expected
+            self.assertLess(np.max(np.abs(got - expected) / scale), tolerance, backend)
+            self.assertAlmostEqual(got.mean() / expected.mean(), 1, delta=1e-12)
+            direct = native._ext.smoothed_remainder(spot, strike, means, sds, normals, 1e-7, 1, backend, series=False)
+            self.assertLess(np.max(np.abs(direct - expected) / scale), tolerance, backend)
+        return expected
+
+    def test_equals_numpy(self):
+        rng = np.random.default_rng(1)
+        ten_years = tuple((i + 1) / 12 for i in range(120))
+        for model, times in ((Heston(), self.MONTHLY), (self.ROUGH, self.MONTHLY), (Heston(), ten_years)):
+            means, sds = self.law(model, times, 1003, rng)          # not a multiple of the tile
+            for strike in (80.0, 100.0, 120.0):
+                with self.subTest(model=model, fixings=len(times), strike=strike):
+                    self.compare(100.0, strike, means, sds, rng.standard_normal(means.shape))
+
+    def test_wide_bands_use_the_direct_method(self):
+        # Volatility 250%: beta (top - low) exceeds the limit of the Taylor series on most paths.
+        gaps = np.full((12, 1), 1 / 12)
+        shape = (12, 500)
+        normals = np.random.default_rng(2).standard_normal(shape)
+        self.compare(100.0, 90.0, np.broadcast_to(-0.5 * 2.5**2 * gaps, shape),
+                     np.broadcast_to(2.5 * np.sqrt(gaps), shape), normals)
+
+    def test_values_against_exact_arithmetic(self):
+        # The same integral in 40-digit arithmetic: the kernel is accurate to 1e-12 of each value.
+        rng = np.random.default_rng(3)
+        means, sds = self.law(self.ROUGH, self.MONTHLY, 40, rng)
+        normals = rng.standard_normal(means.shape)
+        got = native.smoothed_remainder(100.0, 100.0, means, sds, normals)
+        for i in range(means.shape[1]):
+            exact = decimal_remainder(100.0, 100.0, means[:, i], sds[:, i], normals[:, i])
+            self.assertAlmostEqual(got[i] / exact, 1, delta=1e-12)
+
+    def test_layouts_threads_and_known_paths(self):
+        rng = np.random.default_rng(4)
+        means, sds = self.law(Heston(), self.MONTHLY, 5000, rng)
+        normals = rng.standard_normal(means.shape)
+        # No variance left: G is known, above or below the strike.
+        sds[:, 7:11] = 0
+        means[:, 7:9] = 0.05
+        sds[:, 20] *= 1e-6
+        expected = self.compare(100.0, 101.0, means, sds, normals)
+        self.assertTrue(np.all(expected[[7, 8]] == 0))
+        whole = native.smoothed_remainder(100.0, 101.0, means, sds, normals)
+        for threads in (2, 3, 6):
+            self.assertTrue(np.array_equal(native.smoothed_remainder(100.0, 101.0, means, sds, normals, threads=threads), whole))
+        for change in (np.asfortranarray, lambda a: a[:, ::-1][:, ::-1].copy(), lambda a: np.repeat(a, 2, axis=1)[:, ::2]):
+            self.assertTrue(np.array_equal(native.smoothed_remainder(100.0, 101.0, *map(change, (means, sds, normals))), whole))
+        row = np.broadcast_to(sds[:, :1], sds.shape)
+        self.assertTrue(np.array_equal(native.smoothed_remainder(100.0, 101.0, means, row, normals),
+                                       native.smoothed_remainder(100.0, 101.0, means, row.copy(), normals)))
+
+    def test_errors(self):
+        good = np.ones((3, 5))
+        with self.assertRaises(ArithmeticError):
+            native.smoothed_remainder(100.0, 100.0, good * np.nan, good, good)
+        with self.assertRaises(ValueError):
+            native.smoothed_remainder(100.0, 100.0, good, good[:, :4], good)
+        self.assertEqual(native.smoothed_remainder(100.0, 100.0, good[:, :0], good[:, :0], good[:, :0]).shape, (0,))
+        with mock.patch.object(native, "_ext", None), self.assertRaises(RuntimeError):
+            native.smoothed_remainder(100.0, 100.0, good, good, good)
+
+
+def decimal_remainder(spot, strike, means, sds, normals):
+    """conditioning.smoothed_remainder for one path, written from its formulas in 40-digit arithmetic."""
+    with localcontext() as context:
+        context.prec = 40
+        m = len(means)
+        means, sds, normals = ([Decimal(float(x)) for x in a] for a in (means, sds, normals))
+        weights = [Decimal(m - j) / m for j in range(m)]
+        start = (Decimal(spot) / Decimal(strike)).ln()
+        s = sum((w * sd)**2 for w, sd in zip(weights, sds)).sqrt()
+        direction = [w * sd / s for w, sd in zip(weights, sds)]
+        along = sum(u * z for u, z in zip(direction, normals))
+        alpha = list(accumulate((a + sd * (z - u * along) for a, sd, z, u in zip(means, sds, normals, direction)),
+                                initial=start))[1:]
+        beta = list(accumulate(sd * u for sd, u in zip(sds, direction)))
+        average = lambda x, power=0: sum(b**power * (a + b * x).exp() for a, b in zip(alpha, beta)) / m
+        top = low = -(start + sum(w * a for w, a in zip(weights, means))) / s
+        for _ in range(8):
+            low -= (average(low) - 1) / average(low, 1)
+        half, total = (top - low) / 2, Decimal(0)
+        for node, weight in zip(NODES, WEIGHTS):
+            x = low + half * (1 + Decimal(float(node)))
+            total += Decimal(float(weight)) * (average(x) - 1) * (-x * x / 2).exp()
+        return float(Decimal(strike) * half * total) / math.sqrt(2 * math.pi)
 
 
 if __name__ == "__main__":

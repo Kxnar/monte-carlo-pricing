@@ -9,8 +9,8 @@ from math import cos, factorial, pi
 
 # name: (coefficient of y^k, right end of the interval in y, degree)
 FUNCTIONS = {
-    "COSH": (lambda k: Fraction(1, factorial(2*k)), 0.5**2, 5),               # cosh(x), y = x^2, |x| <= 1/2
-    "SINH": (lambda k: Fraction(1, factorial(2*k+1)), 0.5**2, 4),             # sinh(x) / x
+    "COSH": (lambda k: Fraction(1, factorial(2*k+2)), 0.5**2, 4),             # (cosh(x)-1) / y, y = x^2, |x| <= 1/2
+    "SINH": (lambda k: Fraction(1, factorial(2*k+1)), 0.5**2, 5),             # sinh(x) / x
     "COS": (lambda k: Fraction((-1)**k, factorial(2*k)), (pi/2)**2, 7),       # cos(x), |x| <= pi / 2
     "SIN": (lambda k: Fraction((-1)**k, factorial(2*k+1)), (pi/2)**2, 6),     # sin(x) / x
     "ATANH": (lambda k: Fraction(1, 2*k+1), (2**.5-1)**2/(2**.5+1)**2, 5),    # atanh(f) / f, f = (m-1)/(m+1)

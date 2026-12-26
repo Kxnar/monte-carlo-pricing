@@ -115,6 +115,21 @@ Moments pilot(const Kernel& kernel, const Schedule& schedule, const Run& run) {
     });
 }
 
+void smoothed_remainder(const Kernel& kernel, const SmoothInput& input, size_t paths, int threads, double* out) {
+    constexpr size_t TASK = 64 * SMOOTH_TILE;  // paths
+    parallel_for((paths + TASK - 1) / TASK, threads, [&](uint64_t task) {
+        std::vector<double> storage(3 * SMOOTH_TILE * input.fixings + 3);
+        double* work = storage.data();
+        while (reinterpret_cast<uintptr_t>(work) % 32 != 0) ++work;
+        const size_t start = static_cast<size_t>(task) * TASK, end = std::min(paths, start + TASK);
+        for (size_t i = start; i < end; i += SMOOTH_TILE) {
+            if (!kernel.smoothed_remainder(input, i, std::min(SMOOTH_TILE, end - i), work, out + i)) {
+                throw std::domain_error("Newton's method for the edge of the band did not converge.");
+            }
+        }
+    });
+}
+
 bool avx2_compiled() noexcept { return MCPRICING_HAS_AVX2_TU != 0; }
 
 bool cpu_has_avx2_fma() noexcept {

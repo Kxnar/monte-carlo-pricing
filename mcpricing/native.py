@@ -189,3 +189,26 @@ def payoffs_from_shocks(
         backend=backend,
     )
     return np.asarray(arith, dtype=np.float64), np.asarray(geom, dtype=np.float64)
+
+
+def smoothed_remainder(
+    spot: float,
+    strike: float,
+    means,
+    sds,
+    normals,
+    *,
+    tolerance: float = 1e-7,
+    threads: int = 1,
+) -> np.ndarray:
+    """Compiled conditioning.smoothed_remainder: the same arguments, the same values.
+
+    Both apply the same quadrature to the same integral. The kernel gets the integrand from its Taylor
+    series wherever the band is short, see native/smooth_kernel.hpp, and is the more accurate of the
+    two in rounding. ``tolerance`` applies to the other paths. Broadcast arrays are not copied. The
+    result does not depend on ``threads``.
+    """
+    ext = _require_native()
+    return ext.smoothed_remainder(
+        spot, strike, means, sds, normals, tolerance, _validate_int(threads, "Threads", 1, 1024)
+    )

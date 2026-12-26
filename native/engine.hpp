@@ -48,4 +48,7 @@ Moments price(const Kernel&, const Schedule&, Method, const Run&, double coeffic
 // Joint moments of the arithmetic (x) and geometric (y) puts on the pilot stream.
 Moments pilot(const Kernel&, const Schedule&, const Run&);
 
+// One value per path. Throws std::domain_error if Newton's method does not converge.
+void smoothed_remainder(const Kernel&, const SmoothInput&, size_t paths, int threads, double* out);
+
 }  // namespace mcpricing

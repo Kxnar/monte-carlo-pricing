@@ -8,10 +8,10 @@
 namespace mcpricing {
 namespace {
 
-// relative error below 2.7e-16
-constexpr double COSH[] = {0.9999999999999998, 0.5000000000000719, 0.041666666663308434, 0.0013888889461910372, 2.480114542879617e-05, 2.7714298805262546e-07};
-// relative error below 4.8e-14
-constexpr double SINH[] = {1.000000000000048, 0.166666666657072, 0.008333333640311342, 0.0001984092615367317, 2.7714303304728887e-06};
+// relative error below 8.0e-15
+constexpr double COSH[] = {0.500000000000004, 0.04166666666586757, 0.0013888889144564875, 2.4801301035718758e-05, 2.768809061336808e-07};
+// relative error below 3.9e-17
+constexpr double SINH[] = {1.0, 0.1666666666666722, 0.008333333333075146, 0.00019841270281832442, 2.7556979476271894e-06, 2.517282043357941e-08};
 // absolute error below 2.0e-15
 constexpr double COS[] = {0.9999999999999981, -0.49999999999989936, 0.04166666666580973, -0.0013888888861087183, 2.4801582870372985e-05, -2.7556935431582117e-07, 2.085831802290141e-09, -1.1007956573034519e-11};
 // relative error below 7.8e-14
@@ -40,13 +40,13 @@ struct Math {
     // exp(x) and exp(-x) from the even and the odd part, for |x| <= 1/2.
     static void exp_small(V x, V& up, V& down) noexcept {
         const V y = x * x;
-        const V even = polynomial(COSH, y), odd = x * polynomial(SINH, y);
+        const V even = Simd::fmadd(y, polynomial(COSH, y), Simd::splat(1.0)), odd = x * polynomial(SINH, y);
         up = even + odd;
         down = even - odd;
     }
     static V exp_small(V x) noexcept {
         const V y = x * x;
-        return Simd::fmadd(x, polynomial(SINH, y), polynomial(COSH, y));
+        return Simd::fmadd(x, polynomial(SINH, y), Simd::fmadd(y, polynomial(COSH, y), Simd::splat(1.0)));
     }
 
     // x = k LN2 + r with |r| <= LN2 / 2. Clamping keeps 2^k finite; NaN passes through.
@@ -60,11 +60,27 @@ struct Math {
         const V r = reduce(x, k);
         return exp_small(r) * Simd::power_of_two(k);
     }
+    // exp(x), and exp(x) - 1 without cancellation.
+    static V exp(V x, V& minus_one) noexcept {
+        V k;
+        const V r = reduce(x, k), y = r * r, power = Simd::power_of_two(k);
+        const V small = Simd::fmadd(r, polynomial(SINH, y), y * polynomial(COSH, y));  // exp(r) - 1
+        minus_one = Simd::fmadd(power, small, power - Simd::splat(1.0));
+        return Simd::fmadd(power, small, power);
+    }
     static void exp(V x, V& up, V& down) noexcept {
         V k;
         exp_small(reduce(x, k), up, down);
         up = up * Simd::power_of_two(k);
         down = down * Simd::power_of_two(Simd::zero() - k);
+    }
+
+    // log(x) for normal x > 0, with full relative accuracy near 1.
+    static V log(V x) noexcept {
+        V e;
+        const V m = Simd::mantissa(x, e);
+        const V f = (m - Simd::splat(1.0)) / (m + Simd::splat(1.0));
+        return Simd::fmadd(e, Simd::splat(LN2), Simd::splat(2.0) * f * polynomial(ATANH, f * f));
     }
 
     // Two standard normals by the method of Box and Muller. word is uniform on 1/2, 3/2, ..., 2^32 - 1/2,

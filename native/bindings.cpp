@@ -109,6 +109,38 @@ Array normals(uint64_t seed, uint64_t first_obs, size_t n, size_t fixings, uint3
     return out;
 }
 
+// Any strides that are whole numbers of doubles, so broadcast arrays are read without a copy.
+using Strided = py::array_t<double, py::array::forcecast>;
+
+Matrix matrix(const Strided& a) {
+    constexpr ptrdiff_t size = sizeof(double);
+    if (a.strides(0) % size != 0 || a.strides(1) % size != 0) throw std::invalid_argument("Unsupported strides.");
+    return {a.data(), a.strides(0) / size, a.strides(1) / size};
+}
+
+Array smoothed(double spot, double strike, const Strided& means, const Strided& sds, const Strided& normals,
+               double tolerance, int threads, const std::string& backend, bool series) {
+    for (const Strided* a : {&means, &sds, &normals}) {
+        if (a->ndim() != 2 || a->shape(0) != means.shape(0) || a->shape(1) != means.shape(1) || a->shape(0) == 0) {
+            throw std::invalid_argument("Means, sds and normals must have the same shape (fixings, paths).");
+        }
+    }
+    const Kernel& kernel = find_kernel(backend);
+    const SmoothInput input{static_cast<size_t>(means.shape(0)), std::log(spot / strike), strike, tolerance, series,
+                            matrix(means), matrix(sds), matrix(normals)};
+    Array out(means.shape(1));
+    double* to = out.mutable_data();
+    const size_t paths = static_cast<size_t>(means.shape(1));
+    try {
+        py::gil_scoped_release release;
+        smoothed_remainder(kernel, input, paths, threads, to);
+    } catch (const std::domain_error& error) {
+        PyErr_SetString(PyExc_ArithmeticError, error.what());
+        throw py::error_already_set();
+    }
+    return out;
+}
+
 Array inv_norm_cdf(const Array& u, const std::string& backend) {
     const Kernel& kernel = find_kernel(backend);
     Array z(std::vector<py::ssize_t>(u.shape(), u.shape() + u.ndim()));
@@ -162,6 +194,8 @@ PYBIND11_MODULE(_native, m) {
     m.def("normals", &normals, "The normals behind the simulated paths",
           arg("seed"), arg("first_obs"), arg("paths"), arg("fixings"), arg("stream") = 0, arg("backend") = "auto");
     m.def("inv_norm_cdf", &inv_norm_cdf, arg("u"), arg("backend") = "auto");
+    m.def("smoothed_remainder", &smoothed, arg("spot"), arg("strike"), arg("means"), arg("sds"), arg("normals"),
+          arg("tolerance"), arg("threads") = 1, arg("backend") = "auto", arg("series") = true);
     m.def("philox4x32_10", [](uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t k0, uint32_t k1) {
         const PhiloxBlock r = philox4x32_10({{c0, c1, c2, c3}}, k0, k1);
         return py::make_tuple(r.c[0], r.c[1], r.c[2], r.c[3]);

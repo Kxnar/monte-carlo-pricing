@@ -121,7 +121,8 @@ Why these changes:
   and 2e-4. The largest normal is 6.76.
 - **Exponentials.** exp(+-x) = even(x^2) +- x odd(x^2) gives a path and its mirror image for the price of one, with no
   division. If no step can exceed 1/2, S_j is a running product and the range reduction falls away; otherwise
-  the kernel sums the logarithms as before. The polynomials have relative errors below 5e-14.
+  the kernel sums the logarithms as before. The errors of the polynomials are stated in `native/vector_math.hpp`; all are
+  below 1e-13.
 - **Geometric leg.** It costs one multiply-add per fixing and one exponential per path, as in pass 1.
 - **Unrolling.** Visual C++ 19.44 keeps a loop over five to eight coefficients as a loop.
 
@@ -132,3 +133,46 @@ Philox blocks at a tolerance of 1e-12 found it.
 Layout: one array per quantity over 64 paths, one pass per fixing, as in pass 1; the arrays stay in the first-level
 cache. Philox already handles eight blocks at a time; it now takes about 3.2 of 10.6 cycles, the normals 5.4 and the
 path 2.1 (IID, 52 fixings).
+
+## The smoothed remainder (stage 3)
+
+`native.smoothed_remainder` has the arguments and the values of `conditioning.smoothed_remainder`.
+
+**Idea.** NumPy evaluates A(x) = mean of exp(alpha_j + beta_j x) over all fixings about ten times per path: three or four
+Newton steps and six nodes. The band [low, top] is short, so the kernel makes one pass over the fixings, which gives the
+Taylor polynomial of degree 10 of A at `top`; Newton's method and the quadrature then work on that polynomial. It is used
+if r = beta_m (top - low) is at most 1/4 (error of order r^10 / 11! < 3e-14 of the value). Other paths take NumPy's way,
+compiled. The derivation is in `native/smooth_kernel.hpp`. NumPy could use the same series.
+
+**Gain, measured under load.** CPU cycles per path, 4096 paths, one thread, minimum of 25 interleaved repeats.
+`direct` is NumPy's method compiled, so the two factors separate compiling from the series:
+
+| Input | NumPy | direct | kernel | kernel without AVX2 | NumPy / direct | direct / kernel | NumPy / kernel |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| GBM, 12 fixings | 5126 | 1104 | 402 | 1788 | 4.6 | 2.7 | 12.8 |
+| GBM, 52 fixings | 30136 | 4076 | 1250 | 5789 | 7.4 | 3.3 | 24.1 |
+| Heston, 12 fixings | 4759 | 1114 | 410 | 1781 | 4.3 | 2.7 | 11.6 |
+| Heston, 120 fixings | 72586 | 9657 | 3512 | 13097 | 7.5 | 2.7 | 20.7 |
+
+**Accuracy.** The brief asks for equality with NumPy to 1e-12 relative. The mean over 4096 paths agrees to that (tested).
+Single paths differ by up to 7.3e-12 of their value, among paths above a thousandth of the mean. That is NumPy's
+rounding: it computes A - 1 as a difference. Against 40-digit arithmetic on 72 paths each of three Heston cases (the
+worst 12 and 60 random ones), the largest relative error is 1.1e-13 for the kernel and 4.2e-11 for NumPy. Neither matters
+for a price; the point is that the disagreement is explained.
+
+**What it took.** The first version was wrong by up to 9e-11 of the mean. The odd polynomial of the exponential had an
+error of 5e-14, harmless for a price, but A - 1 is small and amplifies it. The odd polynomial now has one more term
+(3.9e-17), the even one approximates (cosh x - 1) / x^2, and A(top) - 1 is summed as exp(l) - 1 - l with
+l = log(S / K), whose sum is zero, so that no terms cancel. The plain estimators still take 0.51 to 0.56 of the time
+of `v3` with these polynomials (under load, minima of 120 repeats).
+
+| Tuning | Time relative to before: 12, 52, 120 fixings (under load) | Kept |
+|---|---:|---|
+| Two chains of powers of beta instead of one | 0.966, 0.953, 0.947 | yes |
+| Newton started from the root of a parabola | 0.97, 0.99, 1.01 to 1.02 | yes, seen in two runs; a small gain for few fixings only |
+| Tiles of 32 paths instead of 16 | 0.947, 0.924, 0.878 | yes |
+| Tiles of 64 paths instead of 16 | 0.934, 0.902, 0.927 | no: not better than 32 at 120 fixings |
+| Tiles of 8 paths | not better than 16 | no |
+
+**An input NumPy cannot do.** With no variance left and log G = log K exactly, NumPy divides 0 by 0 and returns NaN.
+The kernel treats G as known and returns 0.

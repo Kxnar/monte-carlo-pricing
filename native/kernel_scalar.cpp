@@ -22,6 +22,16 @@ struct ScalarSimd {
         Vec operator/(Vec o) const noexcept { return {v / o.v}; }
     };
 
+    struct Mask {
+        bool v;
+        Mask operator|(Mask o) const noexcept { return {v || o.v}; }
+    };
+    static Mask less_equal(Vec a, Vec b) noexcept { return {a.v <= b.v}; }
+    static Vec select(Mask m, Vec a, Vec b) noexcept { return m.v ? a : b; }
+    static bool all(Mask m) noexcept { return m.v; }
+    static bool any(Mask m) noexcept { return m.v; }
+    static Vec abs(Vec a) noexcept { return {std::fabs(a.v)}; }
+
     struct Keys {
         uint32_t k0, k1;
     };
@@ -32,6 +42,7 @@ struct ScalarSimd {
     static Vec zero() noexcept { return {0.0}; }
     static Vec splat(double x) noexcept { return {x}; }
     static Vec load(const double* p) noexcept { return {*p}; }
+    static Vec loadu(const double* p) noexcept { return {*p}; }
     static void store(double* p, Vec x) noexcept { *p = x.v; }
     static Vec fmadd(Vec a, Vec b, Vec c) noexcept { return {a.v * b.v + c.v}; }
     static Vec fnmadd(Vec a, Vec b, Vec c) noexcept { return {c.v - a.v * b.v}; }
