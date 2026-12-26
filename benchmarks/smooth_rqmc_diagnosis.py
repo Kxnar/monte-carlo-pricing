@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from benchmarks.rqmc_study import REPOSITORY, save, source_hashes
-from benchmarks.smooth_rqmc_study import GBM_CASES, HASHES, HESTON, Problem, seed_for
+from benchmarks.smooth_rqmc_study import GBM_CASES, HASHES, HESTON, ROOT_SEED, Problem, seed_for
 
 BATCHES, BATCH = 32, 4096
 STREAM = 5  # after PART_KEY of the study
@@ -70,7 +70,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     for case in args.cases:
-        save(args.output, f"diagnosis-{case}", lambda: run(case), HASHES)
+        save(args.output, f"diagnosis-{case}", lambda: {"root_seed": ROOT_SEED, **run(case)}, HASHES)
 
 
 if __name__ == "__main__":
