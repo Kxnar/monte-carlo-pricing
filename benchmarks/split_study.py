@@ -39,12 +39,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from heston_reference import CASES as HESTON
 from mcpricing.asian import geometric_put
-from mcpricing.conditioning import (gbm_known_part, heston_known_part, predicted_gains, remainder,
-                                    smoothed_remainder)
+from mcpricing.conditioning import gbm_known_part, heston_known_part, remainder, smoothed_remainder
 from mcpricing.convolution import asian_put_reference
 from mcpricing.gbm import GBM, AsianPut
 from mcpricing.heston import heston_geometric_put, log_geometric_transform
 from mcpricing.heston_paths import SCHEMES, return_moments
+from mcpricing.scaling import predicted_gains
 from mcpricing.workbench import _decode_asian, asian_cases
 from mcpricing.workbench_common import environment_metadata, recorded_command, stable_seed, write_json
 
@@ -274,7 +274,7 @@ def law(name):
         row = dict(simulated=total[0]/total[1:], simulated_error=np.sqrt((GROUPS-1)*partial.var(axis=0)))
         if name == "gbm":
             row.update(model=dict(volatility=model.volatility), total_variance=model.volatility**2*times[-1],
-                       predicted=predicted_gains(model, LAW_CONTRACT))
+                       predicted=predicted_gains(model, LAW_CONTRACT).gains)
         else:
             decay = -math.expm1(-model.kappa*times[-1])/model.kappa
             row.update(model=dict(v0=model.v0, theta=model.theta, xi=model.xi, scale=LAW_SCALES[i]),
@@ -326,7 +326,7 @@ def table(folder):
     for case, (model, contract) in GBM_CASES.items():
         r = load("variance", case)
         print(f"| {case} | "+" | ".join(f"{digits(p, 4)} | {number(r['reduction'][0][i], r['reduction_error'][0][i])}"
-              for p, i in zip(predicted_gains(model, contract), (1, 3, 4)))+" |")
+              for p, i in zip(predicted_gains(model, contract).gains, (1, 3, 4)))+" |")
 
     print("\nVariance of plain Monte Carlo divided by variance of each method (jackknife standard error)")
     head("Case", "K", *METHODS[1:], "kurtosis of smooth")
