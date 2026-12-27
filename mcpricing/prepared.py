@@ -1,6 +1,6 @@
 """Repeated float64 Black-Scholes Asian put prices with fixed contract setup.
 
-The prepared callable returns a price only. For a geometric control, first
+By default the prepared callable returns a price only. For a geometric control, first
 fit its coefficient on an independent seed with fit=True. A scrambled
 Sobol price averages four sets. The regression uses 32 independent sets of
 the same size because the optimal slope depends on the size of the net.
@@ -9,8 +9,9 @@ import math
 
 import numpy as np
 
-from .asian import geometric_put
-from .conditioning import _check_gbm_band, NODES, WEIGHTS, gbm_known_part, smoothed_remainder
+from .asian import _Moments, geometric_put
+from .conditional_cdf import cdf_remainder
+from .conditioning import _check_gbm_band, NODES, WEIGHTS, SplitEstimate, gbm_known_part, smoothed_remainder
 from .gbm import GBM
 from .qmc import (_scramble, _sobol_rows, _validate_int, brownian_matrix,
                   norm_ppf, sobol_direction_numbers)
@@ -95,18 +96,24 @@ def _sobol(dimension):
     return means
 
 
-def prepare(model, put, method):
+def prepare(model, put, method, *, diagnostics=False):
     """Return price(paths, seed, slope=None, *, fit=False) for one fixed contract.
 
     Methods MC and Sobol use fitted geometric controls. The two full-path
     splits are 'split' and 'Sobol split'. 'Rotated split' uses the package
     conditional PCA and wider normal tails from smooth_qmc.
+
+    With diagnostics=True, split methods return a SplitEstimate. Its sampling
+    SE uses independent paths or four independent set means. numerical_error
+    is the mean absolute weighted path difference from CDF integration.
     """
     if not isinstance(model, GBM) or len(put.fixing_times) < 2:
         raise ValueError("Use GBM with at least two fixings.")
     if method not in METHODS:
         raise ValueError(f"Unknown method {method!r}.")
     split, rotated = method.endswith("split"), method == "Rotated split"
+    if diagnostics and not split:
+        raise ValueError("Integration diagnostics require a split method.")
     times, strike, spot = put.fixing_times, put.strike, model.spot
     m = len(times)
     dt = np.diff(times, prepend=0.)[:, None]
@@ -126,20 +133,26 @@ def prepare(model, put, method):
             rotation = np.diff(brownian_matrix(times, "pca"), axis=0, prepend=0.)/np.sqrt(dt)
 
     def integrand(z):
+        factor = discount
         if rotated:
-            y, weight = widen(z, WIDENED, SCALE)
-            return (discount*weight*remainder(rotation @ y),)
+            z, weight = widen(z, WIDENED, SCALE)
+            factor = discount*weight
         if sobol:
             z = rotation @ z
         if split:
-            return (discount*remainder(z),)
+            values = remainder(z)
+            if diagnostics:
+                check = cdf_remainder(spot, strike, np.broadcast_to(drift, z.shape),
+                                      np.broadcast_to(sd, z.shape), z)
+                return factor*values, factor*abs(values-check)
+            return (factor*values,)
         logs = np.cumsum(drift+sd*z, axis=0)
         a = spot*np.exp(logs).mean(axis=0)
         g = spot*np.exp(logs.mean(axis=0))
         return discount*np.maximum(strike-a, 0), discount*np.maximum(strike-g, 0)
 
     def price(paths, seed, slope=None, *, fit=False):
-        _validate_int(paths, "Paths", 2 if fit else 1)
+        _validate_int(paths, "Paths", 2 if fit or diagnostics else 1)
         if fit and split:
             raise ValueError("Only a control has a slope.")
         if not split and not fit and (slope is None or not math.isfinite(slope)):
@@ -151,15 +164,23 @@ def prepare(model, put, method):
         else:
             rng = np.random.default_rng(seed)
             blocks = []
+            if diagnostics:
+                moments = _Moments()
             for start in range(0, paths, BLOCK):
                 block = integrand(rng.standard_normal((m, min(BLOCK, paths-start))))
+                if diagnostics:
+                    moments.update(block[0])
                 blocks.append(block if fit else [v.sum() for v in block])
             samples = np.concatenate(blocks, axis=1) if fit else np.sum(blocks, axis=0)/paths
         if fit:
             covariance, variance = np.cov(samples)[:, 1]
             return float(covariance/variance) if variance > 0 else 0.
         if split:
-            return float(known+np.mean(samples[0]))
+            value = float(known+np.mean(samples[0]))
+            if diagnostics:
+                se = samples[0].std(ddof=1)/2 if sobol else math.sqrt(moments.covariance[0, 0]/paths)
+                return SplitEstimate(value, float(se), known, paths, float(np.mean(samples[1])))
+            return value
         return float(np.mean(samples[0]-slope*(samples[1]-known)))
 
     return price

@@ -29,6 +29,7 @@ import numpy as np
 
 from . import native
 from .asian import _Moments, _validate_count
+from .conditional_cdf import cdf_remainder
 from .conditioning import _check_gbm_band, NODES, WEIGHTS, _band, _check_moments, _joint_transforms, heston_known_part
 from .gbm import GBM
 from .heston import half_line
@@ -44,6 +45,7 @@ class GreekEstimate:
     standard_errors: tuple    # of the four, sampling error only
     known: tuple              # the four from the known part alone
     n_paths: int
+    numerical_error: float | None = None  # price only
 
 
 def remainder_derivatives(spot, strike, means, sds, normals, scale_means, scale_sds, *, backend="auto"):
@@ -167,11 +169,14 @@ def scale_moments(model, gaps, means, sds):
     return means-(model.rate-model.dividend)*gaps[:, None]-0.5*area, sds
 
 
-def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact", block_size=4096, backend="auto"):
+def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact", block_size=4096,
+                      backend="auto", diagnostics=False):
     """Price, delta, gamma and vega of an arithmetic Asian put under GBM or Heston.
 
     ``steps`` and ``scheme`` are those of conditioning.price_heston_asian and are ignored under GBM.
+    diagnostics=True checks integration of the price only.
     """
+    discrepancy = 0.
     _validate_count(n_paths, "Path count")
     _validate_count(block_size, "Block size", 1)
     compiled = native.use_native(backend)
@@ -194,8 +199,11 @@ def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact"
             parts = [(mean[0], sd[0], rng.standard_normal(n))
                      for mean, sd in return_moments(model, contract.fixing_times, (steps,), n, rng, scheme)]
             means, sds, normals = (np.array(x) for x in zip(*parts))
-        moments.update(remainder_derivatives(model.spot, contract.strike, means, sds, normals,
-                                             *scale_moments(model, gaps, means, sds), backend=choice).T)
+        args = model.spot, contract.strike, means, sds, normals
+        rows = remainder_derivatives(*args, *scale_moments(model, gaps, means, sds), backend=choice)
+        moments.update(rows.T)
+        if diagnostics:
+            discrepancy += abs(rows[0]-cdf_remainder(*args)).sum()
     # From (value, d/du, d2/du2, scale) to (price, delta, gamma, vega), u = log S_0.
     to_greeks = np.array([[1, 0, 0, 0], [0, 1/model.spot, 0, 0], [0, -1/model.spot**2, 1/model.spot**2, 0], [0, 0, 0, 1]])
     discount = math.exp(-model.rate*contract.maturity)
@@ -203,4 +211,5 @@ def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact"
                          else _heston_known(model, contract, backend=choice))
     values = known+discount*(to_greeks @ moments.mean)
     errors = discount*np.sqrt(np.diag(to_greeks @ moments.covariance @ to_greeks.T)/n_paths)
-    return GreekEstimate(*map(float, values), tuple(map(float, errors)), tuple(map(float, known)), n_paths)
+    return GreekEstimate(*map(float, values), tuple(map(float, errors)), tuple(map(float, known)), n_paths,
+                         float(discount*discrepancy/n_paths) if diagnostics else None)
