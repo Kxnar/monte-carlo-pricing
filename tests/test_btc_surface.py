@@ -45,6 +45,20 @@ class SurfaceReportTests(unittest.TestCase):
 
 @unittest.skipUnless(scipy, "optional surface dependencies")
 class SurfaceTests(unittest.TestCase):
+    def test_published_mesh_uses_only_the_fitted_model(self):
+        from btc_surface import surface
+        report = json.loads((ROOT/"results/btc-surface-v1/checks.json").read_text())
+        script = (ROOT/"demo/surface/surface.js").read_text(encoding="utf-8")
+        charts = json.loads(script.split("const markets = ")[1].strip().removesuffix(";"))
+        for data, chart in zip(report["days"], charts, strict=True):
+            self.assertEqual(set(chart), {"date", "groups", "slices", "validation", "asian", "flat_iv"})
+            for score in chart["validation"].values():
+                self.assertEqual(set(score), {"n", "inside", "rmse_pp"})
+            # Published tenors are rounded to .001 day and IVs to .001 point.
+            terms = np.array([r["days"] for r in chart["slices"]])/365
+            _, fitted = surface(data["selected"], terms)
+            np.testing.assert_allclose(fitted, [r["line"] for r in chart["slices"]], atol=.003)
+
     def test_holdout_cannot_change_forward(self):
         from btc_surface import black, chain
         books = []
