@@ -13,9 +13,9 @@ In the Black–Scholes run below, **50 of 8,192 paths needed a correction**.
 
 ![The plain estimate moves around the reference price of 4.88878. The split stays close from the start.](demo/paths.png)
 
-[Explore the Heston volatility surface](https://kxnar.github.io/monte-carlo-pricing/demo/surface/) fitted to two days of Bitcoin option quotes from Binance Vision.
+[Compare three volatility surfaces](https://kxnar.github.io/monte-carlo-pricing/demo/surface/) fitted to ten days of Bitcoin option quotes from Binance Vision.
 
-[![Fitted Bitcoin volatility surface and smile, derived from Binance Vision under CC BY-NC-SA 4.0](demo/surface/preview.png)](https://kxnar.github.io/monte-carlo-pricing/demo/surface/)
+[![Fitted Bitcoin volatility surface and smile, derived from Binance Vision under CC BY-NC-SA 4.0](demo/surface/preview-v2.png)](https://kxnar.github.io/monte-carlo-pricing/demo/surface/)
 
 ## Run the Python experiments
 

@@ -1,6 +1,6 @@
 # A simple smile beat Heston on the more volatile day
 
-[Rotate the surface](https://kxnar.github.io/monte-carlo-pricing/demo/surface/) · [Frozen plan](PLAN.md) · [Checks and all six fits](checks.json)
+[Rotate the surface](https://kxnar.github.io/monte-carlo-pricing/demo/surface/v1.html) · [Ten new dates and a jump model](../btc-surface-v2/FINDINGS.md) · [Frozen plan](PLAN.md) · [Checks and all six fits](checks.json)
 
 I fitted five Heston parameters separately to two BTCUSDT option chains.
 On 18 August the quadratic had about a third of Heston's error. On 15 August

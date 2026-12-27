@@ -1,108 +1,63 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Fitting Heston to Bitcoin options</title>
-<style>
-*{box-sizing:border-box}
-:root{--paper:#fbfaf6;--ink:#142731;--soft:#50616a;--line:#ccd3d1;--blue:#075ca3;--red:#bc4317}
-body{margin:0 auto;width:min(1150px,92%);font:16px/1.5 Arial,sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
-header,.row,.key,.dates{display:flex;align-items:center;justify-content:space-between;gap:10px}
-header{font:bold 12px monospace;letter-spacing:.09em;padding:20px 0;border-bottom:1px solid var(--line)}
-a{color:var(--blue);text-underline-offset:3px}
-header a{text-decoration:none}
-h1,h2,p,figure{margin:0}
-h1{font-size:clamp(34px,4.3vw,60px);line-height:1.04;letter-spacing:-.055em;margin:22px 0 8px}
-h2{font-size:19px;letter-spacing:-.025em}
-p{color:var(--soft)}
-.lead{font-size:18px;max-width:740px}
-.toolbar{margin:18px 0 12px;border-block:1px solid var(--line);padding:12px 0}
-button,select{border:1px solid #b5bfbe;border-radius:5px;background:transparent;color:inherit;padding:9px 12px;font:600 14px Arial;cursor:pointer;min-height:40px}
-button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
-button:hover,select:hover{border-color:var(--blue)}
-:focus-visible{outline:3px solid var(--red);outline-offset:3px}
-label,small,figcaption,footer,.key,#detail{font-size:14px;color:var(--soft)}
-.key{justify-content:flex-start;gap:8px 20px;flex-wrap:wrap;margin-bottom:18px}
-.key b{color:var(--ink);font-size:17px}
-.key .test,#delta{color:var(--red)}
-.key .fit{color:var(--blue)}
-.charts,.notes{display:grid;grid-template-columns:1.16fr 1fr;gap:4%}
-figure{min-width:0}
-canvas{display:block;width:100%;height:338px}
-#mesh{touch-action:none;cursor:grab}
-#mesh:active{cursor:grabbing}
-#smile{cursor:crosshair;touch-action:pan-y}
-#reset{border:0;font-weight:400;text-decoration:underline;text-underline-offset:3px;color:var(--blue)}
-#detail{min-height:42px}
-.metrics{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:12px;align-items:center;padding:21px 0;border-block:1px solid var(--line);margin:14px 0 28px}
-.metrics strong{display:block;font-size:clamp(26px,3vw,38px);line-height:1.2;letter-spacing:-.035em}
-.metrics p, .notes p{font-size:15px;margin-top:6px}
-table{width:100%;border-collapse:collapse;font-size:15px}
-td,th{text-align:right;padding:7px 0;border-bottom:1px solid var(--line)}
-th:first-child,td:first-child{text-align:left}
-th{font-weight:500;color:var(--soft)}
-#groups td:not(:first-child){text-align:center;border:2px solid var(--paper)}
-#groups tr th{text-align:center}
-.notes table{margin-top:14px;font-size:clamp(12px,3vw,15px)}
-footer{margin:32px 0;padding-top:16px;border-top:1px solid var(--line)}
-@media(max-width:800px){
-  body{width:min(92%,600px)}
-  header{font-size:10px;padding:14px 0}
-  h1{margin-top:22px}
-  h2{font-size:17px}
-  .lead{font-size:16px}
-  .charts,.notes{grid-template-columns:1fr;gap:18px}
-  .toolbar{align-items:flex-start;flex-direction:column;margin:16px 0 12px}
-  .dates{width:100%;gap:6px}
-  .dates button{flex:1;padding:8px 3px;font-size:13px}
-  canvas{height:265px}
-  .key{gap:2px 14px;margin-bottom:6px}
-  .metrics{grid-template-columns:repeat(3,1fr);gap:10px 5px;margin-top:6px}
-  .metrics section{grid-column:1/-1}
-  small{font-size:13px}
-}
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Bitcoin option smiles · Monte Carlo pricing</title>
+<link rel="stylesheet" href="surface.css">
 <header><a href="../">← MONTE CARLO PRICING</a><span>BTC / USDT · 2023</span></header>
 <main>
-<h1>Fitting Heston to Bitcoin options</h1>
-<p class="lead">Can one set of five parameters explain every strike and expiry? I hid roughly a quarter of the strikes before fitting and checked where the model missed.</p>
-<div class="row toolbar">
-  <div class="dates"><button id="calm">15 Aug · Calm</button><button id="stress">18 Aug · Stressed</button></div>
-  <p id="count"></p>
+<h1>Bitcoin option smiles</h1>
+<p class="lead">I hid every fourth strike before fitting each surface. How close did each fit get to the missing quotes?</p>
+<div class="controls row">
+  <div class="row dates">
+    <button id="prev" aria-label="Previous date">‹</button>
+    <select id="date" aria-label="Snapshot date in 2023"></select>
+    <button id="next" aria-label="Next date">›</button>
+    <small id="range"></small>
+  </div>
+  <div class="row models" role="group" aria-label="Fitted surface">
+    <button id="svi">SVI</button><button id="heston">Heston</button><button id="bates">Bates</button>
+  </div>
 </div>
-<div class="key">
-  <span><b class="fit">━━</b> Fitted Heston</span><span><b class="test">┄┄</b> Fitted flat volatility</span>
-</div>
-<div class="charts">
-  <figure>
-    <div class="row"><h2>Implied volatility surface</h2><button id="reset">Reset view</button></div>
-    <canvas id="mesh" tabindex="0" aria-label="Fitted volatility by log strike over forward and time. Drag or use the arrow keys to rotate."></canvas>
-    <figcaption>Drag to rotate or use arrow keys. The blue curve marks the selected expiry. Both charts show model values only.</figcaption>
-  </figure>
-  <figure>
-    <div class="row"><h2>Volatility smile</h2><label>Expiry <select id="expiry"></select></label></div>
-    <canvas id="smile" tabindex="0" aria-label="Option smile. Point at a strike or use left and right to compare it with Heston."></canvas>
-    <p id="detail" aria-live="polite"></p>
-  </figure>
-</div>
-<div class="metrics" aria-live="polite">
-  <section><h2>What changes for an Asian put?</h2><p>Spot and strike 100. Four weekly fixings, zero carry. Prices per 100 USDT.</p></section>
-  <div><small>Flat volatility</small><strong id="flat"></strong></div>
-  <div><small>Heston</small><strong id="price"></strong></div>
-  <div><small>Difference</small><strong id="delta"></strong></div>
-</div>
+<figure>
+  <div class="row key"><div><b>Implied volatility</b> <span id="low"></span><i></i><span id="high"></span></div>
+  <button id="reset">Reset view</button></div>
+  <canvas id="mesh" tabindex="0" aria-label="Model volatility surface. Drag or press the arrow keys to turn it. Home resets the view."></canvas>
+  <figcaption class="row"><span>Drag or use arrow keys to rotate. The white line marks the smile below.</span><span id="summary" aria-live="polite"></span></figcaption>
+</figure>
+<section class="slice">
+  <div class="row"><h2>One expiry</h2><label for="expiry">Days to expiry <output id="days" for="expiry"></output></label></div>
+  <input id="expiry" type="range" min="0" max="24" value="5" step="1">
+  <div class="row legend"><span>Fitted IV at <b id="strike"></b></span><span id="detail" aria-live="polite"></span></div>
+  <canvas id="smile" tabindex="0" aria-label="Implied volatilities at the selected expiry. Point or use left and right to compare the three models."></canvas>
+  <p>Both charts show model values. Zero on the horizontal axis means the strike equals the forward. The surface spaces expiries by square root of time. Its colour scale adjusts to each fit.</p>
+</section>
+<section class="outcome">
+  <h2>Seven mornings out of ten</h2>
+  <p>SVI met both targets on seven mornings. I wanted eight. Bates had the lowest overall error at 2.71 volatility points, but only 77 of its 169 prices landed inside the spread. The best overnight record was one pass in five.</p>
+</section>
 <div class="notes">
-  <section><h2>Where does Heston miss?</h2>
-  <p>Mean absolute error in volatility points, grouped by log strike relative to the forward. Each cell includes at least five quotes across training and test strikes.</p>
-  <table><thead><tr><th>Expiry</th><th>Below −8%</th><th>±8%</th><th>Above +8%</th></tr></thead><tbody id="groups"></tbody></table></section>
-  <section><h2>Did the fit hold up?</h2><p id="verdict"></p>
-  <p>Errors are root mean squares in volatility percentage points. The last column counts predictions inside the bid–ask range. The Asian values show model sensitivity. No Asian quotes were used.</p>
-  <table><thead><tr><th>Model</th><th>Withheld error</th><th>Inside</th></tr></thead><tbody id="scores"></tbody></table></section>
+  <section>
+    <h2>How close was each fit?</h2><p id="count"></p>
+    <table><thead><tr><th>Model</th><th>RMSE</th><th>Inside</th><th>Prior fit</th></tr></thead><tbody id="scores"></tbody></table>
+    <p>Errors are in volatility points. I wanted at most 3 points and at least half inside the spread on 8 or more withheld strikes. On the second day of each pair I also kept yesterday’s fit and updated the forwards.</p>
+    <p id="warning"></p>
+  </section>
+  <section>
+    <h2>What changed for an Asian put?</h2>
+    <p>Spot and strike are 100 USDT. The put pays the shortfall if the average of four weekly prices falls below 100. I set rates and carry to zero.</p>
+    <table><thead><tr><th>Model</th><th>Price</th><th>vs flat</th><th>MC error</th></tr></thead><tbody id="prices"></tbody></table>
+    <p>MC error is one sampling standard error. I used Bates to add jumps to Heston. SVI fits each smile without specifying how prices move between fixings. I had no Asian quotes to check which price was closer.</p>
+  </section>
 </div>
 </main>
-<footer>Derived from <a href="https://data.binance.vision/">Binance Vision</a> · filtered hourly summaries, converted to implied volatilities ·
-<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a> ·
-<a href="https://github.com/Kxnar/monte-carlo-pricing/blob/main/results/btc-surface-v1/FINDINGS.md">Method and checks</a></footer>
-<script src="surface.js"></script>
-<script src="plots.js"></script>
+<footer>
+  <a href="https://github.com/Kxnar/monte-carlo-pricing/blob/main/results/btc-surface-v2/FINDINGS.md">All ten dates and checks</a> ·
+  <a href="v1.html">August pilot</a> ·
+  Derived from <a href="https://data.binance.vision/">Binance Vision</a> hourly summaries, filtered and fitted ·
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>
+</footer>
+<script src="models.js"></script>
+<script src="view.js"></script>
 </html>
