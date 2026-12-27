@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="590" viewBox="0 0 1060 590">
+<title>Settled P&amp;L at three hypothetical Asian put prices</title>
+<rect width="1060" height="590" rx="12" fill="#f9faf8"/>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="36.0" y="38.0" font-size="15" fill="#485d72" font-weight="700" text-anchor="start">BTC + ETH     /     DAILY HEDGES     /     TEST PERIOD</text>
+<text x="36.0" y="81.0" font-size="34" fill="#15283c" font-weight="700" text-anchor="start">Inconclusive at a 10% markup</text>
+<text x="36.0" y="113.0" font-size="19" fill="#15283c" font-weight="400" text-anchor="start">Break-even 11.8%   ·   95% interval 3.0% to 21.4%   ·   Cumulative P&amp;L after costs, USDT</text>
+<rect x="376.6" y="173" width="33" height="315" fill="#f3e3cc"/>
+<text x="392.6" y="161.0" font-size="15" fill="#794719" font-weight="700" text-anchor="middle">October sell-off</text>
+<path d="M84 479.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="485.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">−100</text>
+<path d="M84 400.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="406.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">−50</text>
+<path d="M84 321.0H852" stroke="#83919e" stroke-width="1.5"/>
+<text x="70.0" y="327.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">0</text>
+<path d="M84 242.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="248.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">50</text>
+<path d="M84 163.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="169.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">100</text>
+<text x="92.0" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Feb 2025</text>
+<text x="261.1" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Jul</text>
+<text x="471.4" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Jan 2026</text>
+<text x="678.3" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Jul</text>
+<text x="852.0" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Nov</text>
+<path d="M84 321 h32 V321.29 h32 V331.84 h32 V308.31 h32 V295.39 h32 V279.74 h32 V264.30 h32 V262.16 h32 V272.05 h32 V254.37 h32 V273.70 h32 V265.27 h32 V256.07 h32 V228.75 h32 V250.66 h32 V218.86 h32 V195.64 h32 V182.05 h32 V173.36 h32 V170.57 h32 V155.26 h32 V163.92 h32 V155.42 h32 V146.39 h32 V162.56" fill="none" stroke="#00746a" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="852" cy="162.56" r="5" fill="#00746a"/>
+<text x="871.0" y="157.6" font-size="17" fill="#00746a" font-weight="700" text-anchor="start">25% markup</text>
+<text x="871.0" y="182.6" font-size="20" fill="#00746a" font-weight="700" text-anchor="start">+100.28</text>
+<path d="M84 321 h32 V328.84 h32 V346.61 h32 V334.55 h32 V332.10 h32 V326.23 h32 V318.65 h32 V323.02 h32 V338.86 h32 V329.28 h32 V354.55 h32 V354.79 h32 V353.61 h32 V333.90 h32 V360.82 h32 V340.77 h32 V327.31 h32 V321.11 h32 V318.08 h32 V320.92 h32 V312.30 h32 V326.14 h32 V324.66 h32 V322.13 h32 V343.18" fill="none" stroke="#294bb3" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="852" cy="343.18" r="5" fill="#294bb3"/>
+<text x="871.0" y="338.2" font-size="17" fill="#294bb3" font-weight="700" text-anchor="start">10% markup</text>
+<text x="871.0" y="363.2" font-size="20" fill="#294bb3" font-weight="700" text-anchor="start">−14.04</text>
+<path d="M84 321 h32 V333.87 h32 V356.45 h32 V352.04 h32 V356.57 h32 V357.23 h32 V354.89 h32 V363.59 h32 V383.40 h32 V379.22 h32 V408.45 h32 V414.48 h32 V418.64 h32 V404.00 h32 V434.25 h32 V422.04 h32 V415.10 h32 V413.81 h32 V414.56 h32 V421.15 h32 V416.99 h32 V434.29 h32 V437.48 h32 V439.29 h32 V463.60" fill="none" stroke="#a33d27" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="852" cy="463.60" r="5" fill="#a33d27"/>
+<text x="871.0" y="458.6" font-size="17" fill="#a33d27" font-weight="700" text-anchor="start">0% markup</text>
+<text x="871.0" y="483.6" font-size="20" fill="#a33d27" font-weight="700" text-anchor="start">−90.25</text>
+<text x="36.0" y="552.0" font-size="16" fill="#15283c" font-weight="400" text-anchor="start">Each step groups eight puts over four expiries. Shading marks expiries exposed to the 10 Oct 2025 sell-off.</text>
+<text x="36.0" y="577.0" font-size="15" fill="#485d72" font-weight="400" text-anchor="start">Derived from Binance Vision   ·   CC BY-NC-SA 4.0   ·   Hypothetical sales at trailing-volatility quotes</text>
+</g></svg>
