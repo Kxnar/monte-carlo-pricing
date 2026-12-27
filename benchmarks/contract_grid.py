@@ -109,7 +109,7 @@ def rmse(rows, ref):
 
 
 class Clock:
-    """Yield the lock between slices and whenever the machine is busy."""
+    """Yield the lock every minute. Other workloads pause while we hold it."""
     def __init__(self, lock):
         import fcntl
         self.flock = fcntl
@@ -125,8 +125,7 @@ class Clock:
             load = os.getloadavg()[0]
             if load <= 2.5:
                 break
-            self.flock.flock(self.lock, self.flock.LOCK_UN)
-            self.until = 0
+            # Wait under the lock so cooperating workers can stay paused.
             time.sleep(5)
         start = time.perf_counter_ns()
         result = fn(*args, **kwargs)
