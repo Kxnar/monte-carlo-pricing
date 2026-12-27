@@ -119,7 +119,7 @@ def trials(jobs, check=False):
                 setups, paths, slope, seeds, _, fit_seed = jobs[m]
                 args = paths, seeds[i], slope
                 if stage == "repeat":
-                    rows[m].append(call(prepared[m, 0], *args)[1:])
+                    rows[m].append(list(call(prepared[m, 0], *args)[1:]))
                 elif stage == "first":
                     fn, setup, load = call(*setups[0])
                     _, first, first_load = call(fn, *args)
