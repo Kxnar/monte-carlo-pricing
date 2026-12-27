@@ -17,14 +17,9 @@ An Asian put pays when the arithmetic average of the stock prices falls below th
 
 ## Accuracy and time
 
-For a 12-fixing Black-Scholes put, both methods reached a root mean square price error (RMSE) below 0.0001 in [32 held-out trials](results/frontier-v1/held-out-prices.csv). Errors are measured against a deterministic price, so they include any bias.
+On a [grid of 48 Black-Scholes puts](results/contract-grid-v1/FINDINGS.md), the smoothed split with ordinary Monte Carlo was **faster on 26 contracts**, slower on 15 and missed the 0.005 root mean square error (RMSE) target on seven. For each put we used the fastest fitted geometric control that met the target, allowing ordinary Monte Carlo or scrambled Sobol sampling. Across the 41 passing pairs, the median ratio of control time to split time was **2.57**. The split lost on short contracts where 16 paths were enough and on two-year contracts at 80% volatility. In the worst case it took 7.6 times as long as the scrambled Sobol control. With Sobol sampling on both sides, the split was slower in 26 of 36 passing comparisons. At a tighter target of 0.0001 on eight puts with 20% volatility, seven pairs passed. The split was faster on six of them, with a median ratio of 7.27 against the fastest passing control.
 
-| Method | Evaluation paths | Observed RMSE |
-|---|---:|---:|
-| Geometric control | 4,000,000 | 0.0000778 |
-| Smoothed split | 1,024 | 0.0000858 |
-
-A [paired benchmark](benchmarks/matched_accuracy.py) repeated both budgets with 32 fresh seeds on a quiet Ryzen 7 5700U, using NumPy on one thread. Both methods met the target again, with RMSEs of 0.0000912 and 0.0000762. **The geometric control took 1.55 s and the smoothed split 1.6 ms, a median paired ratio of about 950.** That ratio is for this one contract at these path counts. Neither count is the minimum needed, and the ratio does not carry over to other contracts. [Raw pairs](results/frontier-v1/matched-accuracy.json) · [Earlier measurements at targets both methods reached](results/frontier-v1/FINDINGS.md)
+The [earlier 1.55 s versus 1.6 ms example](results/frontier-v1/FINDINGS.md) used fixed budgets on one monthly put at a tighter target of 0.0001. In the new study, 32 pilot trials selected 512 split paths for that put. Its RMSE rose to 0.000111 on 64 fresh trials, so there is no matched time ratio for that pair. The grid reports fitting and budget search costs separately.
 
 ## Try it
 
