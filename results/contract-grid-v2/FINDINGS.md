@@ -14,6 +14,9 @@ to choose the method.
 
 ![Times for each new put ordered by volatility times the square root of maturity. The rule missed on N09, N10 and N01.](grid.png)
 
+A [quiet timing repeat](../contract-grid-v2-quiet/FINDINGS.md) kept the
+same accuracy results and measured the cost of setup separately.
+
 ## What failed
 
 * The rule chose MC for all three misses. On N01, N09 and N10, the pilots
