@@ -4,8 +4,11 @@ How much of an Asian put’s price do you need to simulate?
 
 An Asian put pays the difference if the average stock price falls below an agreed price called the strike.
 
-[Try it in your browser](https://kxnar.github.io/monte-carlo-pricing/demo/) or open
-[`demo/index.html`](demo/index.html) locally. It works offline.
+[Try it in your browser](https://kxnar.github.io/monte-carlo-pricing/demo/) ·
+[When a hedge changes sign](https://kxnar.github.io/monte-carlo-pricing/demo/barrier/) ·
+[Fit Bitcoin option quotes](https://kxnar.github.io/monte-carlo-pricing/demo/surface/)
+
+Or open [`demo/index.html`](demo/index.html) locally. It works offline.
 
 Compare plain Monte Carlo, the geometric control and the split on the same paths.
 The split prices part of the payout exactly and simulates the correction.

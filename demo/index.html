@@ -22,6 +22,7 @@
   }
   header, .row, label, .key, .controls, .actions {display:flex; align-items:center; justify-content:space-between}
   header {padding:21px 0 15px; border-bottom:1px solid var(--ink)}
+  header nav {display:flex; flex-wrap:wrap; gap:6px 20px; font-size:14px}
   .brand, .model, .cap {font:600 12px/1.4 Arial,sans-serif; letter-spacing:.12em; text-transform:uppercase}
   .brand {display:flex; align-items:center; gap:10px}
   .model, .cap, .note {color:var(--muted)}
@@ -81,7 +82,8 @@
   @media(max-width:790px) {
     body {width:min(91%,600px)}
     .model, .brand {font-size:10px; letter-spacing:.08em}
-    header {padding:12px 0}
+    header {padding:12px 0; flex-wrap:wrap; row-gap:8px}
+    header nav {order:1; width:100%; justify-content:space-between; column-gap:8px; font-size:13px}
     .brand {gap:6px}
     h1 {font-size:clamp(30px,9vw,54px); margin:20px 0 9px}
     .intro {font-size:16px; line-height:1.45; margin-bottom:16px}
@@ -118,6 +120,10 @@
     </svg>
     Monte Carlo pricing
   </span>
+  <nav>
+    <a class="link" href="barrier/index.html">When a hedge changes sign</a>
+    <a class="link" href="surface/index.html">Fit Bitcoin option quotes</a>
+  </nav>
   <span class="model">Black–Scholes</span>
 </header>
 <main>
