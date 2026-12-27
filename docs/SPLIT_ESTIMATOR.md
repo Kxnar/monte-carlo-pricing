@@ -44,7 +44,7 @@ with `x` standard normal and independent of the `α_j`. For fixed `α`, `A` incr
 
 $$\int_{x_A}^{x_G}(A(x)-K)\,\varphi(x)\,dx .$$
 
-`log A(x)` is convex, so Newton's method started at `x_G` moves towards `x_A` without passing it. Six Gauss-Legendre nodes worked well on the main grid. When correlation approaches ±1 the normal density can become too narrow for six nodes (section 7).
+`log A(x)` is convex, so Newton's method started at `x_G` moves towards `x_A` without passing it. Six Gauss-Legendre nodes worked well on the main grid. A wide integration interval can make six nodes inaccurate in either model (section 7).
 
 Replacing a random variable by its conditional mean never raises the variance and leaves the expectation unchanged. Dingeç, Sak and Hörmann (2015) combine a control variate with conditional Monte Carlo for Asian options in this way, under Lévy, Heston and regime-switching models.
 
@@ -123,13 +123,13 @@ Vega is taken with respect to a relative change of all volatilities. Under Hesto
 - One observation is one path. The sample standard deviation divided by the square root of the path count estimates sampling error only. It cannot detect time-stepping bias.
 - The known part belongs to the continuous-time model. The remainder is simulated with a finite number of variance steps, so the estimator is biased by the time-stepping error of the remainder alone.
 - With the geometric control and a fixed pilot slope β the Heston bias is the arithmetic put bias minus β times the geometric put bias. The cancellation can be poor, as the [C-100 check](../results/frontier-v1/FINDINGS.md) shows.
-- Under GBM the paths are exact and there is no such bias.
+- GBM paths have no time-stepping bias. Numerical integration of the smoothed remainder can still introduce bias in either model.
 
 ## 7. Where it stops working
 
 - **The split without smoothing, in small samples.** If no path lands in the band, the sample variance is zero. The error bar can be trusted only when several dozen paths are expected there. In case C at strike 120 one path in 9,500 reaches it, and a 95% interval from 256 paths holds 2% of the time. Smoothing improves coverage in these tests ([measurements](../results/split-v1/FINDINGS.md)).
 - **Far out of the money with a very volatile variance.** The remainder is then carried by rare paths with high variance. In case C at strike 80 its kurtosis is about 2,500, and a small sample understates its own standard error.
-- **Correlation close to ±1.** The last integral uses six Gauss-Legendre nodes. As `|ρ|` approaches one the normal density becomes narrow compared with the interval, and six nodes miss its peak.
+- **Wide integration intervals.** Six Gauss-Legendre nodes can miss the peak of the normal density as Heston correlation approaches ±1. A similar problem occurs under GBM when volatility is tiny and carry separates the two averages. For example, take spot 100, rate 5%, no dividend, volatility 0.0001, fixings at four and eight years and strike `100 exp(0.303)`. The interval spans many standard deviations. A small sampling error here gives no assurance of an accurate price. The prepared split, smoothed Sobol and split Greek pricers reject GBM contracts if the band spans more than two normal standard deviations with the other shocks set to zero. This screens for a known failure and gives no accuracy guarantee on individual paths. The low-level moment kernels do not perform this contract check.
 - **Long maturities.** `V` grows with `T`, the band widens and the gain falls.
 - **When a deterministic price is available.** The [recursions](REFERENCE_PRICES.md) reached a price RMSE of 0.00001 on all six [timed contracts](../results/frontier-v1/FINDINGS.md). Which method was fastest depended on the contract and target.
 - **Tried and not kept.** Sampling the variance from an exponentially tilted law handles the first problem in principle. Tilting a noncentral chi-square gives another one, so the weights are exact and cheap. In case C at strike 80 it cut the variance only about 3.5 times, at the price of a pilot run.

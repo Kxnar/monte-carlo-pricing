@@ -29,7 +29,7 @@ import math
 import numpy as np
 
 from . import native
-from .conditioning import gbm_known_part, heston_known_part, smoothed_remainder
+from .conditioning import _check_gbm_band, gbm_known_part, heston_known_part, smoothed_remainder
 from .gbm import GBM
 from .heston_paths import return_moments
 from .qmc import _estimate, _validate_construction, _validate_int, brownian_matrix, randomised_means
@@ -85,9 +85,11 @@ def widen(z, count, scale):
 def gbm_remainder(model, times, strikes, construction="pca", widened=WIDENED, scale=SCALE, *, backend="auto"):
     """Dimension m - 1 and the function from normals (paths, m - 1) to one array per strike.
 
-    Each array is an unbiased, discounted sample of the remainder E[(A - K)^+ 1{G < K} | y].
+    Each array estimates the discounted conditional remainder by numerical integration.
     """
     choice = "native" if native.use_native(backend) else "numpy"
+    strikes = tuple(strikes)
+    _check_gbm_band(model, times, strikes)
     gaps = np.diff(times, prepend=0.0)
     sds = model.volatility * np.sqrt(gaps)
     means = (model.rate - model.dividend - 0.5 * model.volatility**2) * gaps
@@ -171,8 +173,9 @@ def price_asian_smooth_rqmc(model, contract, n_points, n_randomisations, seed, *
                             confidence=0.95, block_size=4096, backend="auto"):
     """Arithmetic Asian put: the exactly known part plus RQMC on the smoothed remainder.
 
-    Under GBM the estimate is unbiased. Under Heston the known part is exact and the remainder
-    has the time-stepping bias of the qe scheme with ``steps`` steps per fixing interval. One
+    The conditional integral uses six nodes and can bias either model on wide bands.
+    GBM paths are exact. Under Heston the remainder also has the time-stepping
+    bias of the qe scheme with ``steps`` steps per fixing interval. One
     independent observation is one randomisation, as in qmc.price_asian_rqmc. Nothing is fitted;
     WIDENED, SCALE and the orderings were fixed on pilot runs.
     """

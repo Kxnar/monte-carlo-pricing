@@ -29,7 +29,7 @@ import numpy as np
 
 from . import native
 from .asian import _Moments, _validate_count
-from .conditioning import NODES, WEIGHTS, _band, _check_moments, _joint_transforms, heston_known_part
+from .conditioning import _check_gbm_band, NODES, WEIGHTS, _band, _check_moments, _joint_transforms, heston_known_part
 from .gbm import GBM
 from .heston import half_line
 from .heston_paths import return_moments
@@ -176,6 +176,8 @@ def price_with_greeks(model, contract, *, n_paths, seed, steps=1, scheme="exact"
     _validate_count(block_size, "Block size", 1)
     compiled = native.use_native(backend)
     choice = "native" if compiled else "numpy"
+    if isinstance(model, GBM):
+        _check_gbm_band(model, contract.fixing_times, (contract.strike,))
     gaps = np.diff(contract.fixing_times, prepend=0.0)
     rng, moments = np.random.default_rng(seed), _Moments(4)
     z_buf = np.empty((len(gaps), min(block_size, n_paths))) if compiled and isinstance(model, GBM) else None
