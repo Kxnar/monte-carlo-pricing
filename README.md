@@ -17,7 +17,7 @@ An Asian put pays when the arithmetic average of the stock prices falls below th
 
 ## Accuracy and time
 
-On [24 new Black-Scholes puts](results/contract-grid-v2/FINDINGS.md), a rule fixed before testing **missed the 0.005 root mean square price error target on three**. It used the smoothed split with ordinary Monte Carlo when `σ√T < 0.8` and with rotated Sobol points otherwise. The rule and both fitted geometric controls met the target on 15 puts. The rule was faster on all 15.
+On [24 new Black-Scholes puts](results/contract-grid-v2/FINDINGS.md), a rule fixed before testing **missed the 0.005 root mean square price error target on three**. It used the smoothed split with ordinary Monte Carlo when `σ√T < 0.8` and with rotated Sobol points otherwise. The rule and both fitted geometric controls met the target on 15 puts. The rule was faster on all 15. The rotated split alone passed all 24, but I kept the original rule for scoring.
 
 The ordinary Monte Carlo control missed on six puts and the scrambled Sobol control on one. Across the 20 puts where the rule and Sobol control passed, the median ratio of control time to split time was **3.61**. These timings cover repeat pricing. The study reports setup, fitting and budget selection costs separately.
 
@@ -44,6 +44,6 @@ python benchmarks/heston_diagnostics.py
 python -I -m unittest discover -s tests -v
 ```
 
-[Reproduce the studies](results/REPRODUCE.md) · [Reference prices](docs/REFERENCE_PRICES.md) · [Contributing](CONTRIBUTING.md)
+[Earlier European put study](results/reconstruction-v3/REPORT.md) · [Reproduce the studies](results/REPRODUCE.md) · [Reference prices](docs/REFERENCE_PRICES.md) · [Contributing](CONTRIBUTING.md)
 
 The models are synthetic. This rebuild of a student project was written with AI assistance.
