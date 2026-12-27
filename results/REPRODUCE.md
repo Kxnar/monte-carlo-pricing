@@ -17,6 +17,7 @@ python benchmarks/split_study.py table --output results/split-v1
 python benchmarks/frontier.py targets --output results/frontier-v1
 python benchmarks/heston_diagnostics.py
 python benchmarks/contract_grid_report.py
+python benchmarks/contract_grid_v2_report.py
 ```
 
 The coverage diagnostic uses 2,048 independent child seeds of `SeedSequence([127431, 0])`. The split and frontier experiments derive separate streams from the root seed, contract, method and run identifiers. The held-out CSV records prices and standard errors for the two budgets in `matched_accuracy.py`, using frontier runs 23000 through 23031 and root seed 20261229.
@@ -69,6 +70,33 @@ price, elapsed nanoseconds and load at the start. In `fits` the first field
 is the coefficient. The last fitted coefficient applies to `holdout`.
 Timings vary by machine. Small numerical differences can change which
 budget passes.
+
+## Contract grid v2
+
+The [second plan](contract-grid-v2/PLAN.md) adds 24 previously unseen puts.
+The first command below rebuilds the tables, CSV and figure from the saved
+runs. The remaining commands rerun profiling, paired checks and the grid
+on Unix. Use the thread settings above and share one lock file with other
+benchmarks. Use an empty directory for a fresh run. The grid can resume
+from the same directory with the same source and environment.
+
+```sh
+python benchmarks/contract_grid_v2_report.py --csv v2.csv --figure v2.png
+d=local-results/grid-v2
+mkdir -p "$d"
+for stage in profile compare; do
+    python benchmarks/grid_profile.py "$stage" --output "$d/$stage.json" --lock local-results/bench.lock
+    xz "$d/$stage.json"
+done
+python benchmarks/contract_grid_v2.py --output "$d" --lock local-results/bench.lock
+python benchmarks/contract_grid_v2_report.py --folder "$d"
+```
+
+The price and fit rows follow the v1 format. Setup rows contain nanoseconds
+and one-minute load. The rule selects one of the recorded splits for each
+contract. Its price is never rerun. In the profile, each function's time
+includes callees. In the paired checks, each pair stores original and
+prepared calls in that order regardless of execution order.
 
 ## Timing on a quiet machine
 

@@ -17,9 +17,9 @@ An Asian put pays when the arithmetic average of the stock prices falls below th
 
 ## Accuracy and time
 
-On a [grid of 48 Black-Scholes puts](results/contract-grid-v1/FINDINGS.md), the smoothed split with ordinary Monte Carlo was **faster on 26 contracts**, slower on 15 and missed the 0.005 root mean square error (RMSE) target on seven. For each put we used the fastest fitted geometric control that met the target, allowing ordinary Monte Carlo or scrambled Sobol sampling. Across the 41 passing pairs, the median ratio of control time to split time was **2.57**. The split lost on short contracts where 16 paths were enough and on two-year contracts at 80% volatility. In the worst case it took 7.6 times as long as the scrambled Sobol control. With Sobol sampling on both sides, the split was slower in 26 of 36 passing comparisons. At a tighter target of 0.0001 on eight puts with 20% volatility, seven pairs passed. The split was faster on six of them, with a median ratio of 7.27 against the fastest passing control.
+On [24 new Black-Scholes puts](results/contract-grid-v2/FINDINGS.md), a rule fixed before testing **missed the 0.005 root mean square price error target on three**. It used the smoothed split with ordinary Monte Carlo when `σ√T < 0.8` and with rotated Sobol points otherwise. The rule and both fitted geometric controls met the target on 15 puts. The rule was faster on all 15.
 
-The [earlier 1.55 s versus 1.6 ms example](results/frontier-v1/FINDINGS.md) used fixed budgets on one monthly put at a tighter target of 0.0001. In the new study, 32 pilot trials selected 512 split paths for that put. Its RMSE rose to 0.000111 on 64 fresh trials, so there is no matched time ratio for that pair. The grid reports fitting and budget search costs separately.
+The ordinary Monte Carlo control missed on six puts and the scrambled Sobol control on one. Across the 20 puts where the rule and Sobol control passed, the median ratio of control time to split time was **3.61**. These timings cover repeat pricing. The study reports setup, fitting and budget selection costs separately.
 
 ## Try it
 

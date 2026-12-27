@@ -1,5 +1,9 @@
 b0afa961c1d0263155b085a0451b3a1e5b0339d14fcfb67748adecfb57629903  results/contract-grid-v1/contracts.csv
 9d46079c1f063e0a48278a53af9056bc4b588267f7f97c6a8dd4c31286b7395b  results/contract-grid-v1/runs.json.xz
+26128d7f4858b604bfd5ca504f86ea86f83e0751163e41fb15ac80b3b7c6298a  results/contract-grid-v2/compare.json.xz
+53bda0373b5ca00a30f8646b8f398df3a4998e5bb15984ef1b839df33d184363  results/contract-grid-v2/contracts.csv
+a37316fddc4b289ce27f0f858f7a268f241c04cefe23e2afa2b8f0e82ddb807e  results/contract-grid-v2/profile.json.xz
+fcc39f76fa3f8f40e42105c2d847e88a968012d1e1ce267ecab554cccd5c6014  results/contract-grid-v2/runs.json.xz
 3cf811cac03882b53420d86ec5ef55ee0ae34a7256e3780cd898078cd5b78fb4  results/frontier-v1/frontier-B-100.json.gz
 6f0d3fb3ea8d43c86c98c1640be763e5b980ccf607be1b91844aed983afbfeaa  results/frontier-v1/frontier-B-80.json.gz
 1f293d9f120ea18e03f9b43e16df0096ea8a7374765a7cbc03cf711edf5337bd  results/frontier-v1/frontier-C-100.json.gz
