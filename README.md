@@ -16,6 +16,9 @@ into a part we can price exactly and a correction. **Only 50 of the 8,192 paths 
 needed a correction.** On those paths the strike fell between the two averages.
 
 ![The plain estimate moves around the reference price of 4.88878. The split stays close from the start.](demo/paths.png)
+<p><a href="https://kxnar.github.io/monte-carlo-pricing/demo/surface/">Explore the Heston volatility surface</a> fitted to two days of Bitcoin option quotes from Binance Vision.</p>
+
+[![Fitted Bitcoin volatility surface and smile, derived from Binance Vision under CC BY-NC-SA 4.0](demo/surface/preview.png)](https://kxnar.github.io/monte-carlo-pricing/demo/surface/)
 
 The stock starts at 100 and the strike is 100. The option runs for a year with twelve monthly
 observations, 20% volatility and no interest or dividends. The dashed line on the right uses the textbook
