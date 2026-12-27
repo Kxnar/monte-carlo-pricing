@@ -23,10 +23,6 @@ method, which corrects the estimate using the known price of a put on the geomet
 The picture shows one run under Black–Scholes, with seed 2026. Try raising the volatility
 and extending the contract to see the gap between the averages grow.
 
-[Inconclusive at a 10% markup.](results/asian-desk-v1/FINDINGS.md)
-A hypothetical desk lost 14.04 USDT on 192 BTC and ETH puts. The 95% interval
-for the markup needed to cover costs ran from 2.97% to 21.41%.
-
 ## Run the Python experiments
 
 From a checkout in a Python 3.10+ virtual environment, install the package and price a put
