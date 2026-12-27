@@ -311,6 +311,7 @@ class RQMCEstimate:
     fixing_evaluations: int
     coefficient: float | None
     randomisation_estimates: tuple
+    numerical_error: float | None = None
 
 
 def _estimate(values, n_points, n_fixings, confidence, coefficient=None):

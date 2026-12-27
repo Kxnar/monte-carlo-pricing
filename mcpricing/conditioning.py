@@ -35,6 +35,7 @@ import numpy as np
 
 from . import native
 from .asian import _Moments, _validate_count
+from .conditional_cdf import cdf_remainder
 from .heston import _riccati, half_line
 from .heston_paths import return_moments
 
@@ -47,6 +48,7 @@ class SplitEstimate:
     standard_error: float     # sampling error only, not the time-stepping bias
     known_part: float         # exact, and a lower bound on the price
     n_paths: int
+    numerical_error: float | None = None  # mean absolute paired integration difference
 
 
 def remainder(strike, arithmetic, geometric):
@@ -250,15 +252,19 @@ def smoothed_remainder(spot, strike, means, sds, normals, *, tolerance=1e-7, bac
 
 
 def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact", smooth=True, block_size=4096,
-                       backend="auto"):
+                       backend="auto", diagnostics=False):
     """Arithmetic Asian put under Heston: the known part plus a simulated remainder.
 
     Estimates the put for the scheme's own law of the remainder with ``steps``
     variance steps per fixing interval; the known part is exact for the
     continuous-time model. The time-stepping bias is therefore that of the
     remainder alone, not of the price. One observation is one path. Nothing is
-    tuned, so there is no pilot run.
+    tuned, so there is no pilot run. With smoothing, diagnostics=True reports
+    the discounted mean absolute path difference from a second integral.
     """
+    if diagnostics and not smooth:
+        raise ValueError("Integration diagnostics require smoothing.")
+    discrepancy = 0.
     _validate_count(n_paths, "Path count")
     _validate_count(block_size, "Block size", 1)
     compiled = native.use_native(backend)
@@ -274,6 +280,9 @@ def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact
             means, sds, normals = (np.array(x) for x in zip(*parts))
         if smooth:
             values = smoothed_remainder(model.spot, contract.strike, means, sds, normals, backend=choice)
+            if diagnostics:
+                check = cdf_remainder(model.spot, contract.strike, means, sds, normals)
+                discrepancy += abs(values-check).sum()
         else:
             logs = np.cumsum(means+sds*normals, axis=0)
             values = remainder(contract.strike, model.spot*np.exp(logs).mean(axis=0), model.spot*np.exp(logs.mean(axis=0)))
@@ -281,4 +290,5 @@ def price_heston_asian(model, contract, *, n_paths, seed, steps=1, scheme="exact
     discount = math.exp(-model.rate*contract.maturity)
     known = heston_known_part(model, contract, backend=choice)
     return SplitEstimate(known+discount*float(moments.mean[0]),
-                         discount*math.sqrt(float(moments.covariance[0, 0])/n_paths), known, n_paths)
+                         discount*math.sqrt(float(moments.covariance[0, 0])/n_paths), known, n_paths,
+                         float(discount*discrepancy/n_paths) if diagnostics else None)

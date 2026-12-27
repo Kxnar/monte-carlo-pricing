@@ -39,6 +39,7 @@ class TargetedPrice:
     method: str
     n_paths: int = 0
     plain_paths: float = 0.0          # that plain Monte Carlo would need, estimated from the pilot
+    numerical_error: float | None = None
 
 
 def _pilot(model, contract, steps, rng):
@@ -56,12 +57,14 @@ def _pilot(model, contract, steps, rng):
     return discount*variance*margin, discount*np.maximum(contract.strike-average, 0).var()
 
 
-def price_to_error(model, contract, error, *, seed, max_paths=2**24):
+def price_to_error(model, contract, error, *, seed, max_paths=2**24, diagnostics=False):
     """The put and its Greeks, with a standard error of the price of about ``error``.
 
     The estimate can miss the target when the pilot saw none of the rare paths that carry the variance.
     The evaluation paths supply an independent sampling error estimate. They can also miss rare
     paths, and the standard error cannot detect time-stepping bias.
+    diagnostics=True checks conditional price integration on evaluation
+    paths only. The deterministic methods have no such integral.
     """
     if not error > 0:
         raise ValueError("The error must be positive.")
@@ -81,13 +84,14 @@ def price_to_error(model, contract, error, *, seed, max_paths=2**24):
     n = max(math.ceil(split/error**2), PILOT)
     if n > max_paths:
         raise ValueError(f"This error needs about {n:,} paths, more than the limit of {max_paths:,}.")
-    e = price_with_greeks(model, contract, n_paths=n, seed=evaluation, steps=steps)
+    e = price_with_greeks(model, contract, n_paths=n, seed=evaluation, steps=steps, diagnostics=diagnostics)
     return TargetedPrice(e.price, e.delta, e.gamma, e.vega, e.standard_errors, "known part + simulated remainder",
-                         n, plain/error**2)
+                         n, plain/error**2, e.numerical_error)
 
 
 def add_arguments(parser):
     parser.add_argument("--error", type=float, default=1e-4, help="target sampling standard error of the price (default 0.0001)")
+    parser.add_argument("--diagnostics", action="store_true", help="check conditional integration on simulated prices")
     parser.add_argument("--strike", type=float, default=100.0)
     parser.add_argument("--maturity", type=float, default=1.0, help="in years")
     parser.add_argument("--fixings", type=int, default=12, help="number of equally spaced dates in the average")
@@ -106,7 +110,8 @@ def run(args):
         **market, v0=args.v0, kappa=args.kappa, theta=args.theta, xi=args.xi, rho=args.rho)
     times = tuple(args.maturity*i/args.fixings for i in range(1, args.fixings+1))
     start = perf_counter()
-    r = price_to_error(model, AsianPut(args.strike, times, args.maturity), args.error, seed=args.seed)
+    r = price_to_error(model, AsianPut(args.strike, times, args.maturity), args.error, seed=args.seed,
+                       diagnostics=getattr(args, "diagnostics", False))
     seconds = perf_counter()-start
     print(f"Put on the average of {args.fixings} prices, strike {args.strike:g}, {args.maturity:g} year{'s' if args.maturity != 1 else ''}, "
           f"{'Black-Scholes' if isinstance(model, GBM) else 'Heston'}")
@@ -115,6 +120,8 @@ def run(args):
         if value is not None:
             print(f"  {name:6s}{value:14.8f}"+(f"   standard error {r.standard_errors[i]:.1e}" if r.standard_errors else ""))
     print(f"Method: {r.method}, {seconds:.2f} s")
+    if r.numerical_error is not None:
+        print(f"Estimated integration error for the price {r.numerical_error:.3g} (excludes time-step bias)")
     if r.n_paths:
         print(f"Paths: {r.n_paths:,} after a pilot of {PILOT:,}. Plain Monte Carlo would need about {r.plain_paths:.1e}.")
         if r.standard_errors[0] > 1.25*args.error:

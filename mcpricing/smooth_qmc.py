@@ -24,11 +24,13 @@ varies by more than a constant. Those two cells alone leave an error of order 1/
 smooth the integrand is inside. Drawing the leading coordinates from a wider normal, with the
 likelihood ratio as a weight, makes the integrand fall to zero at both ends.
 """
+from dataclasses import replace
 import math
 
 import numpy as np
 
 from . import native
+from .conditional_cdf import cdf_remainder
 from .conditioning import _check_gbm_band, gbm_known_part, heston_known_part, smoothed_remainder
 from .gbm import GBM
 from .heston_paths import return_moments
@@ -82,10 +84,23 @@ def widen(z, count, scale):
     return z, scale**min(count, len(z)) * np.exp(-exponent)
 
 
-def gbm_remainder(model, times, strikes, construction="pca", widened=WIDENED, scale=SCALE, *, backend="auto"):
+def _integrals(spot, strikes, means, sds, normals, factor, backend, diagnostics):
+    prices, errors = [], []
+    for strike in strikes:
+        args = spot, strike, means, sds, normals
+        values = smoothed_remainder(*args, backend=backend)
+        prices.append(factor*values)
+        if diagnostics:
+            errors.append(factor*abs(values-cdf_remainder(*args)))
+    return prices+errors
+
+
+def gbm_remainder(model, times, strikes, construction="pca", widened=WIDENED, scale=SCALE, *,
+                  backend="auto", diagnostics=False):
     """Dimension m - 1 and the function from normals (paths, m - 1) to one array per strike.
 
     Each array estimates the discounted conditional remainder by numerical integration.
+    Diagnostics append one absolute integration discrepancy per strike.
     """
     choice = "native" if native.use_native(backend) else "numpy"
     strikes = tuple(strikes)
@@ -100,7 +115,7 @@ def gbm_remainder(model, times, strikes, construction="pca", widened=WIDENED, sc
         y, weight = widen(z.T, widened, scale)
         shape = (len(gaps), len(z))
         moments = np.broadcast_to(means[:, None], shape), np.broadcast_to(sds[:, None], shape)
-        return [discount * weight * smoothed_remainder(model.spot, k, *moments, Q @ y, backend=choice) for k in strikes]
+        return _integrals(model.spot, strikes, *moments, Q @ y, discount*weight, choice, diagnostics)
 
     return len(gaps) - 1, integrand
 
@@ -121,7 +136,7 @@ def interleave(n_variance, n_returns, order):
 
 def heston_remainder(model, times, strikes, *, steps=1, moments=None, order="interleaved",
                      variance_construction="pca", return_construction="pca",
-                     widened=WIDENED, scale=SCALE, backend="auto"):
+                     widened=WIDENED, scale=SCALE, backend="auto", diagnostics=False):
     """As gbm_remainder, for Heston: m * steps variance normals and m - 1 return normals.
 
     The direction u depends on the variance path, so each path has its own reflection. The
@@ -164,20 +179,21 @@ def heston_remainder(model, times, strikes, *, steps=1, moments=None, order="int
         length = np.sqrt(np.sum(direction**2, axis=0))
         # Without variance there is no direction and the normals are multiplied by zero anyway.
         normals = reflect(direction / np.where(length > 0, length, 1), R @ y)
-        return [discount * ratio * smoothed_remainder(model.spot, k, means, sds, normals, backend=choice) for k in strikes]
+        return _integrals(model.spot, strikes, means, sds, normals, discount*ratio, choice, diagnostics)
 
     return m * steps + m - 1, integrand
 
 
 def price_asian_smooth_rqmc(model, contract, n_points, n_randomisations, seed, *, steps=1,
-                            confidence=0.95, block_size=4096, backend="auto"):
+                            confidence=0.95, block_size=4096, backend="auto", diagnostics=False):
     """Arithmetic Asian put: the exactly known part plus RQMC on the smoothed remainder.
 
     The conditional integral uses six nodes and can bias either model on wide bands.
     GBM paths are exact. Under Heston the remainder also has the time-stepping
     bias of the qe scheme with ``steps`` steps per fixing interval. One
     independent observation is one randomisation, as in qmc.price_asian_rqmc. Nothing is fitted;
-    WIDENED, SCALE and the orderings were fixed on pilot runs.
+    WIDENED, SCALE and the orderings were fixed on pilot runs. diagnostics=True
+    adds the weighted mean absolute path discrepancy from CDF integration.
     """
     choice = "native" if native.use_native(backend) else "numpy"
     times, strikes = contract.fixing_times, (contract.strike,)
@@ -185,10 +201,12 @@ def price_asian_smooth_rqmc(model, contract, n_points, n_randomisations, seed, *
         raise ValueError("With one fixing the arithmetic and geometric averages are the same.")
     _validate_int(steps, "Step count", 1)
     if isinstance(model, GBM):
-        known, (dimension, integrand) = (gbm_known_part(model, contract),
-                                         gbm_remainder(model, times, strikes, backend=choice))
+        known = gbm_known_part(model, contract)
+        dimension, integrand = gbm_remainder(model, times, strikes, backend=choice, diagnostics=diagnostics)
     else:
-        known, (dimension, integrand) = (heston_known_part(model, contract, backend=choice),
-                                         heston_remainder(model, times, strikes, steps=steps, backend=choice))
-    values = randomised_means(integrand, dimension, n_points, n_randomisations, seed, block_size)[0]
-    return _estimate(known + values, n_points, len(times), confidence)
+        known = heston_known_part(model, contract, backend=choice)
+        dimension, integrand = heston_remainder(model, times, strikes, steps=steps, backend=choice,
+                                               diagnostics=diagnostics)
+    values = randomised_means(integrand, dimension, n_points, n_randomisations, seed, block_size)
+    result = _estimate(known + values[0], n_points, len(times), confidence)
+    return replace(result, numerical_error=float(values[1].mean())) if diagnostics else result
