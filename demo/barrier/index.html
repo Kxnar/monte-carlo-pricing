@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When the hedge points the wrong way · Monte Carlo pricing</title>
+<style>
+* {box-sizing:border-box}
+:root {--paper:#fbfaf6;--ink:#172934;--line:#cbd2cf;--blue:#075b9e;--rust:#af3712;--soft:#506069}
+body {margin:auto;width:min(1160px,92%);background:var(--paper);color:var(--ink);font:16px/1.5 Arial,sans-serif;font-variant-numeric:tabular-nums}
+a {color:var(--blue);text-underline-offset:3px}
+header,.row {display:flex;align-items:center;justify-content:space-between;gap:10px}
+header {padding:18px 0;border-bottom:1px solid var(--line);font:bold 12px monospace;letter-spacing:.08em}
+header a {text-decoration:none}
+h1,h2,p,figure {margin:0}
+h1 {font-size:clamp(34px,4.8vw,62px);letter-spacing:-.055em;line-height:1.04;margin:26px 0 12px}
+h2 {font-size:21px;letter-spacing:-.035em}
+.lead {font-size:19px;max-width:870px}
+.wrong {color:var(--rust)}
+.right {color:var(--blue)}
+.charts,.notes {display:grid;grid-template-columns:1fr 1.05fr;gap:5%;margin:24px 0;padding:22px 0;border-block:1px solid var(--line)}
+figure {min-width:0}
+p.note,figcaption,footer,.legend {font-size:14px;color:var(--soft)}
+.note {margin:6px 0 14px}
+label {font-size:14px;font-weight:bold}
+input {accent-color:var(--rust);cursor:pointer;width:100%;margin:0;height:30px}
+button, select {color:inherit;background:transparent;font:600 14px Arial;padding:8px 10px;min-height:38px;border-radius:5px;border:1px solid #abb9ba;cursor:pointer}
+select {max-width:100%}
+button:hover,select:hover {border-color:var(--blue)}
+button:disabled {opacity:.5}
+:focus-visible {outline:3px solid var(--blue);outline-offset:3px}
+canvas {display:block;width:100%;height:260px}
+.legend {display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.legend b {margin-right:4px}
+.slider {display:grid;grid-template-columns:95px 1fr auto;align-items:center;column-gap:12px;margin:8px 0}
+output {display:block;color:var(--rust);font-size:19px}
+#add {background:var(--ink);color:white;padding:10px 14px;min-width:95px}
+#estimate,#cell {font-size:16px;line-height:1.45;margin-top:12px;min-height:48px}
+.options {margin-bottom:12px;flex-wrap:wrap;gap:6px}
+#map {display:grid;gap:3px;grid-template-columns:39px repeat(12,minmax(0,1fr));align-items:center;margin:10px 0}
+#map button {font-size:13px;min-height:0;height:30px;padding:0;border:0;border-radius:2px}
+#map button:hover,#map button[aria-pressed=true],#map button:focus-visible {outline:2px solid var(--ink);outline-offset:1px;z-index:1}
+#map span {font-size:12px;text-align:center;color:var(--soft)}
+.scale {display:inline-block;vertical-align:middle;width:90px;height:9px;background:linear-gradient(to right,#e4e9e6,#f4bf88,#b83814);margin:0 5px}
+.notes {margin-top:16px;border-top:0;padding-top:0}
+.notes p {margin-top:9px}
+table {border-collapse:collapse;width:100%;font-size:14px}
+th,td {text-align:right;padding:7px 0;border-bottom:1px solid var(--line)}
+th {color:var(--soft);font-weight:400}
+th:first-child,td:first-child {text-align:left}
+footer {padding:0 0 26px}
+@media(max-width:860px){
+  body {width:min(92%,600px)}
+  header {font-size:10px;padding:14px 0}
+  .charts,.notes {grid-template-columns:1fr;gap:22px;margin:16px 0;padding:16px 0}
+  h1 {margin-top:19px}
+  h2 {font-size:19px}
+  .lead,#estimate,#cell {font-size:16px}
+  .charts figure+figure {padding-top:18px;border-top:1px solid var(--line)}
+  .notes {padding-top:0}
+  canvas {height:226px}
+  #map {gap:2px;grid-template-columns:29px repeat(12,minmax(0,1fr))}
+  #map button,#map span {font-size:11px}
+  #map button {height:28px}
+  .slider {grid-template-columns:78px 1fr 78px;gap:8px}
+  #add {min-width:0;padding:8px}
+  output {font-size:16px}
+  .legend,.note,table {font-size:13px}
+  .options select {font-size:13px;padding:8px 5px}
+}
+</style>
+<header><a href="../">← MONTE CARLO PRICING</a><span>DOWN-AND-OUT PUT</span></header>
+<main>
+<h1>When the hedge points the wrong way</h1>
+<p class="lead">The naïve delta converges to <strong class="wrong">−0.181</strong>. The exact delta is <strong class="right">+0.0051</strong>. To hedge one long put, the first number says buy shares. The second says sell.</p>
+<div class="charts">
+  <figure>
+    <h2>More paths, narrower interval</h2>
+    <p class="note">Spot 100 · Strike 110 · Barrier 98 · Volatility 25% · One check at maturity</p>
+    <div class="legend"><span class="wrong"><b>●</b> Naïve estimate ± 1.96 SE</span><span class="right"><b>━━</b> Exact delta</span></div>
+    <canvas id="trace" aria-label="Naïve estimates stay below zero as their sampling intervals narrow."></canvas>
+    <div class="slider">
+      <label for="budget">Paths <output id="paths"></output></label>
+      <input type="range" id="budget" min="0" max="6" value="2" step="1">
+      <button id="add">4× paths</button>
+    </div>
+    <figcaption>Move the slider to extend one simulation. The interval measures sampling noise around a biased estimate.</figcaption>
+    <p id="estimate" aria-live="polite"></p>
+  </figure>
+  <figure>
+    <h2>Where does the sign flip?</h2>
+    <p class="note">Wrong signs in 32 independent runs of 4,096 samples per contract.</p>
+    <div class="row options">
+      <select id="method" aria-label="Delta estimator"></select>
+      <select id="schedule" aria-label="Monitoring schedule"><option value="1">At maturity</option><option value="4">Quarterly</option></select>
+    </div>
+    <div id="map" role="group" aria-label="Select a volatility row and barrier column. Use arrow keys to move."></div>
+    <div class="row">
+      <span class="legend">Volatility ↓ &nbsp; Barrier →</span>
+      <span class="legend" style="display:inline">0<i class="scale"></i>32</span>
+    </div>
+    <p id="cell" aria-live="polite"></p>
+  </figure>
+</div>
+<div class="notes">
+  <section><h2>What the derivative misses</h2>
+    <p>A put usually loses value when the stock rises. Here the put also disappears if the stock is at or below 98 at the check. A small rise can save the whole payout.</p>
+    <p>The naïve calculation differentiates the surviving payouts and misses that second effect. Adding the boundary term changes the delta by <b>+0.1857</b>.</p>
+    <p><a href="https://github.com/Kxnar/monte-carlo-pricing/blob/main/results/barrier-sign-v1/FINDINGS.md">Derivation, references and all 192 contracts →</a></p>
+  </section>
+  <section><h2>Five estimates for the opening put</h2>
+    <table><thead><tr><th id="size"></th><th>Delta</th><th>Standard error</th></tr></thead><tbody id="results"></tbody></table>
+    <p class="note">The last method integrates the only check exactly. The finite difference uses extra payoffs per sample and a fixed bump. Its error bar excludes bump bias.</p>
+  </section>
+</div>
+</main>
+<footer>One year · Risk-free rate 3% · Dividend yield 1% · Black–Scholes ·
+<a href="https://arxiv.org/abs/1804.03975">Gerstner, Harrach &amp; Roth on barrier sensitivities</a></footer>
+<script src="data.js"></script>
+<script src="plots.js"></script>
+</html>
