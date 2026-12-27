@@ -23,6 +23,12 @@ method, which corrects the estimate using the known price of a put on the geomet
 The picture shows one run under Black–Scholes, with seed 2026. Try raising the volatility
 and extending the contract to see the gap between the averages grow.
 
+## What if volatility comes from the market?
+
+I [fitted Heston to Bitcoin options](https://kxnar.github.io/monte-carlo-pricing/demo/surface/) on two days in August 2023. It beat flat volatility on withheld strikes both days. On the more volatile day, a simple quadratic smile beat Heston by a factor of three on error. [How I checked the fit](results/btc-surface-v1/FINDINGS.md)
+
+[![Bitcoin volatility surface and Asian prices derived from Binance Vision, CC BY-NC-SA 4.0](demo/surface/preview.png)](https://kxnar.github.io/monte-carlo-pricing/demo/surface/)
+
 ## Run the Python experiments
 
 From a checkout in a Python 3.10+ virtual environment, install the package and price a put
@@ -110,4 +116,4 @@ The study reports setup, fitting and budget selection costs separately.
 
 [Earlier European put study](results/reconstruction-v3/REPORT.md) · [Reproduce the studies](results/REPRODUCE.md) · [Reference prices](docs/REFERENCE_PRICES.md) · [Contributing](CONTRIBUTING.md)
 
-The models are synthetic. This rebuild of a student project was written with AI assistance.
+The original simulation studies use synthetic parameters. This rebuild of a student project was written with AI assistance.
