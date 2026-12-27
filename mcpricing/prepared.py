@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from .asian import geometric_put
-from .conditioning import NODES, WEIGHTS, gbm_known_part, smoothed_remainder
+from .conditioning import _check_gbm_band, NODES, WEIGHTS, gbm_known_part, smoothed_remainder
 from .gbm import GBM
 from .qmc import (_scramble, _sobol_rows, _validate_int, brownian_matrix,
                   norm_ppf, sobol_direction_numbers)
@@ -115,6 +115,7 @@ def prepare(model, put, method):
     discount = math.exp(-model.rate*put.maturity)
     known = gbm_known_part(model, put) if split else geometric_put(model, put)
     if split:
+        _check_gbm_band(model, times, (strike,))
         remainder = _conditional(spot, strike, drift, sd)
     sobol = method.startswith("Sobol") or rotated
     if sobol:

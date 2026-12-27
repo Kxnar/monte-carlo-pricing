@@ -104,6 +104,16 @@ def conditional_law(model, times, n, rng, scheme="exact", steps=1):
 
 
 class SmoothedRemainderTests(unittest.TestCase):
+    def test_deterministic_fixings_at_the_strike(self):
+        # With no variance, G = K on the first two paths, even when A > K.
+        # The last path visits 50 and 180, so G < 100 and A - K = 15.
+        a = math.log(2.)
+        means = np.array([[0., -a, -a], [0., 2*a, math.log(3.6)]])
+        zeros = np.zeros_like(means)
+        with np.errstate(invalid="raise", divide="raise"):
+            got = smoothed_remainder(100., 100., means, zeros, zeros, backend="numpy")
+        np.testing.assert_allclose(got, [0., 0., 15.])
+
     def test_against_brute_force_integration(self):
         # Move each path along the direction of log G and integrate the raw remainder.
         # It jumps to zero where G = K, so the grid ends exactly there. The kink at A = K

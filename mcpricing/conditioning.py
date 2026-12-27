@@ -54,6 +54,30 @@ def remainder(strike, arithmetic, geometric):
     return np.where(geometric < strike, np.maximum(arithmetic-strike, 0), 0)
 
 
+def _check_gbm_band(model, times, strikes):
+    """Screen for a wide integration band on the zero-residual GBM path.
+
+    At the normal coordinate where G reaches the strike, step back two
+    standard deviations. If A still exceeds the strike, even the central
+    path has a wide band. This is a conservative diagnostic, not an error
+    bound for every residual draw.
+    """
+    times = np.asarray(times)
+    mu = (model.rate-model.dividend-.5*model.volatility**2)*times
+    weights = np.arange(len(times), 0, -1)/len(times)
+    covariance = model.volatility**2*np.cumsum(np.diff(times, prepend=0.)*weights)
+    sd = math.sqrt(covariance.mean())
+    if sd == 0:
+        raise ValueError("GBM log-average variance underflowed.")
+    beta = covariance/sd
+    for strike in strikes:
+        offset = math.log(model.spot/strike)+mu
+        top = -offset.mean()/sd
+        if np.logaddexp.reduce(offset+beta*(top-2)) > math.log(len(times)):
+            raise ValueError("GBM integration band too wide for six-node smoothing. "
+                             "Use an unsmoothed estimator or the deterministic reference.")
+
+
 def gbm_known_part(model, contract):
     """Discounted E[(K - A) 1{G < K}] under GBM.
 
@@ -169,7 +193,7 @@ def _band(spot, strike, means, sds, normals, tolerance=1e-7):
     s = np.sqrt(np.sum((weights*sds)**2, axis=0))
     centre = np.sum(weights*means, axis=0)+math.log(spot/strike)       # M - log K
     # Beyond 38 standard deviations the normal density is below 1e-313.
-    flat = np.abs(centre) > 38*s
+    flat = (s == 0) | (np.abs(centre) > 38*s)
     live, dead = np.flatnonzero(~flat), None
     if len(live) < len(s):
         dead = np.flatnonzero(flat), np.cumsum(means[:, flat]+sds[:, flat]*normals[:, flat], axis=0)
