@@ -23,6 +23,10 @@ method, which corrects the estimate using the known price of a put on the geomet
 The picture shows one run under Black–Scholes, with seed 2026. Try raising the volatility
 and extending the contract to see the gap between the averages grow.
 
+[Would a desk selling these puts have covered its costs?](results/asian-desk-v1/FINDINGS.md)
+On BTC and ETH history, daily hedging needed an estimated 11.8% above the model price to break even.
+Whether anyone would have paid it is an open question.
+
 ## Run the Python experiments
 
 From a checkout in a Python 3.10+ virtual environment, install the package and price a put

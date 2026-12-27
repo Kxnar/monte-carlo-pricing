@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="590" viewBox="0 0 1060 590">
+<title>Settled P&amp;L at three hypothetical Asian put prices</title>
+<rect width="1060" height="590" rx="12" fill="#f9faf8"/>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="36.0" y="38.0" font-size="15" fill="#485d72" font-weight="700" text-anchor="start">BTC + ETH     /     DAILY HEDGES     /     TEST PERIOD</text>
+<text x="36.0" y="81.0" font-size="34" fill="#15283c" font-weight="700" text-anchor="start">Break-even was 11.8% above the model price</text>
+<text x="36.0" y="113.0" font-size="19" fill="#15283c" font-weight="400" text-anchor="start">95% block interval   3.0% to 21.4%     ·     Cumulative P&amp;L after costs, USDT</text>
+<rect x="376.6" y="173" width="33" height="315" fill="#f3e3cc"/>
+<text x="392.6" y="161.0" font-size="15" fill="#794719" font-weight="700" text-anchor="middle">October sell-off</text>
+<path d="M84 479.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="485.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">−100</text>
+<path d="M84 400.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="406.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">−50</text>
+<path d="M84 321.0H852" stroke="#83919e" stroke-width="1.5"/>
+<text x="70.0" y="327.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">0</text>
+<path d="M84 242.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="248.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">50</text>
+<path d="M84 163.0H852" stroke="#d8e0e4" stroke-width="1.5"/>
+<text x="70.0" y="169.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="end">100</text>
+<text x="92.0" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Feb 2025</text>
+<text x="261.1" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Jul</text>
+<text x="471.4" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Jan 2026</text>
+<text x="678.3" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Jul</text>
+<text x="852.0" y="517.0" font-size="16" fill="#485d72" font-weight="400" text-anchor="middle">Nov</text>
+<path d="M84 321 h8 V322.15 h8 V320.30 h8 V319.72 h8 V321.29 h8 V316.94 h8 V316.32 h8 V322.85 h8 V331.84 h8 V339.68 h8 V328.70 h8 V315.94 h8 V308.31 h8 V307.35 h8 V309.93 h8 V301.08 h8 V295.39 h8 V293.69 h8 V296.67 h8 V285.95 h8 V279.74 h8 V271.88 h8 V266.65 h8 V266.83 h8 V264.30 h8 V264.42 h8 V262.64 h8 V262.96 h8 V262.16 h8 V260.75 h8 V265.11 h8 V265.19 h8 V272.05 h8 V276.78 h8 V273.87 h8 V262.71 h8 V254.37 h8 V249.82 h8 V257.85 h8 V266.57 h8 V273.70 h8 V267.31 h8 V264.71 h8 V262.57 h8 V265.27 h8 V259.54 h8 V253.35 h8 V251.21 h8 V256.07 h8 V250.16 h8 V241.69 h8 V233.54 h8 V228.75 h8 V230.84 h8 V237.68 h8 V244.37 h8 V250.66 h8 V255.71 h8 V243.30 h8 V227.96 h8 V218.86 h8 V205.23 h8 V200.45 h8 V200.78 h8 V195.64 h8 V191.62 h8 V191.43 h8 V188.84 h8 V182.05 h8 V175.08 h8 V171.23 h8 V172.33 h8 V173.36 h8 V174.72 h8 V180.50 h8 V174.22 h8 V170.57 h8 V163.44 h8 V160.32 h8 V156.73 h8 V155.26 h8 V151.89 h8 V154.19 h8 V155.60 h8 V163.92 h8 V173.49 h8 V166.16 h8 V161.02 h8 V155.42 h8 V153.05 h8 V149.06 h8 V146.33 h8 V146.39 h8 V145.35 h8 V146.77 h8 V155.44 h8 V162.56" fill="none" stroke="#00746a" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="852" cy="162.56" r="5" fill="#00746a"/>
+<text x="871.0" y="157.6" font-size="17" fill="#00746a" font-weight="700" text-anchor="start">25% markup</text>
+<text x="871.0" y="182.6" font-size="20" fill="#00746a" font-weight="700" text-anchor="start">+100.28</text>
+<path d="M84 321 h8 V324.00 h8 V324.03 h8 V325.40 h8 V328.84 h8 V326.54 h8 V327.80 h8 V336.01 h8 V346.61 h8 V356.88 h8 V348.79 h8 V339.05 h8 V334.55 h8 V336.51 h8 V341.48 h8 V335.28 h8 V332.10 h8 V333.05 h8 V338.60 h8 V330.14 h8 V326.23 h8 V320.59 h8 V317.63 h8 V319.52 h8 V318.65 h8 V320.33 h8 V320.24 h8 V322.22 h8 V323.02 h8 V323.22 h8 V328.99 h8 V330.53 h8 V338.86 h8 V345.24 h8 V344.42 h8 V335.50 h8 V329.28 h8 V326.65 h8 V336.02 h8 V346.03 h8 V354.55 h8 V350.35 h8 V349.99 h8 V350.02 h8 V354.79 h8 V351.11 h8 V346.84 h8 V346.72 h8 V353.61 h8 V349.75 h8 V343.24 h8 V336.95 h8 V333.90 h8 V337.24 h8 V345.23 h8 V353.03 h8 V360.82 h8 V367.91 h8 V358.76 h8 V346.67 h8 V340.77 h8 V330.48 h8 V327.83 h8 V330.23 h8 V327.31 h8 V325.31 h8 V326.81 h8 V326.06 h8 V321.11 h8 V315.71 h8 V313.41 h8 V315.92 h8 V318.08 h8 V320.47 h8 V327.21 h8 V322.72 h8 V320.92 h8 V315.69 h8 V314.50 h8 V312.45 h8 V312.30 h8 V310.35 h8 V313.97 h8 V316.62 h8 V326.14 h8 V336.65 h8 V331.34 h8 V328.17 h8 V324.66 h8 V324.41 h8 V321.89 h8 V320.70 h8 V322.13 h8 V322.55 h8 V325.19 h8 V334.90 h8 V343.18" fill="none" stroke="#294bb3" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="852" cy="343.18" r="5" fill="#294bb3"/>
+<text x="871.0" y="338.2" font-size="17" fill="#294bb3" font-weight="700" text-anchor="start">10% markup</text>
+<text x="871.0" y="363.2" font-size="20" fill="#294bb3" font-weight="700" text-anchor="start">−14.04</text>
+<path d="M84 321 h8 V325.23 h8 V326.51 h8 V329.19 h8 V333.87 h8 V332.93 h8 V335.46 h8 V344.78 h8 V356.45 h8 V368.35 h8 V362.19 h8 V354.45 h8 V352.04 h8 V355.95 h8 V362.52 h8 V358.09 h8 V356.57 h8 V359.30 h8 V366.55 h8 V359.59 h8 V357.23 h8 V353.06 h8 V351.61 h8 V354.64 h8 V354.89 h8 V357.60 h8 V358.63 h8 V361.73 h8 V363.59 h8 V364.87 h8 V371.58 h8 V374.09 h8 V383.40 h8 V390.88 h8 V391.46 h8 V384.02 h8 V379.22 h8 V377.86 h8 V388.13 h8 V399.00 h8 V408.45 h8 V405.70 h8 V406.85 h8 V408.32 h8 V414.48 h8 V412.15 h8 V409.17 h8 V410.39 h8 V418.64 h8 V416.15 h8 V410.94 h8 V405.88 h8 V404.00 h8 V408.17 h8 V416.92 h8 V425.47 h8 V434.25 h8 V442.71 h8 V435.74 h8 V425.81 h8 V422.04 h8 V413.97 h8 V412.75 h8 V416.53 h8 V415.10 h8 V414.43 h8 V417.07 h8 V417.54 h8 V413.81 h8 V409.47 h8 V408.19 h8 V411.65 h8 V414.56 h8 V417.63 h8 V425.01 h8 V421.72 h8 V421.15 h8 V417.19 h8 V417.28 h8 V416.26 h8 V416.99 h8 V415.99 h8 V420.48 h8 V423.97 h8 V434.29 h8 V445.42 h8 V441.46 h8 V439.60 h8 V437.48 h8 V438.65 h8 V437.11 h8 V436.94 h8 V439.29 h8 V440.68 h8 V444.14 h8 V454.54 h8 V463.60" fill="none" stroke="#a33d27" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="852" cy="463.60" r="5" fill="#a33d27"/>
+<text x="871.0" y="458.6" font-size="17" fill="#a33d27" font-weight="700" text-anchor="start">0% markup</text>
+<text x="871.0" y="483.6" font-size="20" fill="#a33d27" font-weight="700" text-anchor="start">−90.25</text>
+<text x="36.0" y="552.0" font-size="16" fill="#15283c" font-weight="400" text-anchor="start">Two 100 USDT puts per week, booked at expiry. Shading marks the four expiries exposed to 10 Oct 2025.</text>
+<text x="36.0" y="577.0" font-size="15" fill="#485d72" font-weight="400" text-anchor="start">Derived from Binance Vision   ·   CC BY-NC-SA 4.0   ·   Hypothetical sales at trailing-volatility quotes</text>
+</g></svg>

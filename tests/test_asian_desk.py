@@ -1,3 +1,5 @@
+import csv
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -83,3 +85,28 @@ class AsianDeskTests(unittest.TestCase):
             self.assertLess(abs(s["mean"]), 4 * s["se"])
         self.assertGreater(stats[28]["sd"], stats[4]["sd"])
         self.assertGreater(stats[4]["sd"], stats[1]["sd"])
+
+    def test_published_ledger_and_interval(self):
+        for period in ("dev", "test"):
+            with (run.ROOT / f"{period}-trades.csv").open() as f:
+                rows = list(csv.DictReader(f))
+            report = json.loads((run.ROOT / f"{period}.json").read_text())
+            weekly = {}
+            for row in rows:
+                parts = sum(float(row[k]) for k in desk.PARTS)
+                net, price = float(row["net"]), float(row["premium"])
+                self.assertAlmostEqual(parts, net, delta=1e-9)
+                self.assertAlmostEqual(net + .1 * price, float(row["net10"]), delta=1e-9)
+                if row["model"] == "trail" and row["hedge"] == "daily":
+                    weekly.setdefault(row["entry"], {})[row["market"]] = (net, price)
+            self.assertEqual(sorted(weekly), list(map(str, run.mondays(period))))
+            pairs = np.array([[weekly[d][a] for a in ("BTC", "ETH")] for d in sorted(weekly)])
+            # Rebuild the interval from the rounded CSV without calling report() or blocks().
+            money = pairs.sum(axis=1)
+            n = len(money)
+            starts = np.random.default_rng(271828).integers(n, size=(10000, (n + 12) // 13))
+            totals = sum(money[(starts[:, i // 13] + i % 13) % n] for i in range(n))
+            ci = np.percentile(-100 * totals[:, 0] / totals[:, 1], [2.5, 97.5])
+            primary = report["results"]["trail_daily"]
+            np.testing.assert_allclose(ci, primary["ci"]["13"], rtol=0, atol=1e-7)
+            self.assertAlmostEqual(-100 * money[:, 0].sum() / money[:, 1].sum(), primary["be"])
