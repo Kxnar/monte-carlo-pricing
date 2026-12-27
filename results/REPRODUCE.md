@@ -16,6 +16,7 @@ python benchmarks/split_study.py table --output results/scaling-law-v1
 python benchmarks/split_study.py table --output results/split-v1
 python benchmarks/frontier.py targets --output results/frontier-v1
 python benchmarks/heston_diagnostics.py
+python benchmarks/contract_grid_report.py
 ```
 
 The coverage diagnostic uses 2,048 independent child seeds of `SeedSequence([127431, 0])`. The split and frontier experiments derive separate streams from the root seed, contract, method and run identifiers. The held-out CSV records prices and standard errors for the two budgets in `matched_accuracy.py`, using frontier runs 23000 through 23031 and root seed 20261229.
@@ -46,6 +47,28 @@ The large-budget Heston C diagnostic uses frontier run 734, independent of the t
 ```sh
 python -c "import sys; sys.path.insert(0, 'benchmarks'); from frontier import estimate; print(estimate('C-100', 'geometric', 40632049, 734)[:2])"
 ```
+
+## Contract grid
+
+The [plan](contract-grid-v1/PLAN.md) fixes the cases, targets and pilot rule.
+To rebuild the two tables, contract details and figure from the recorded runs,
+use the first command below. The second runs the experiment again on Unix.
+Give other benchmark processes the same lock file. The runner waits above
+a one-minute load of 2.5 and resumes from the individual calls saved in its
+output directory. Use the thread settings above.
+
+```sh
+python benchmarks/contract_grid_report.py --csv contracts.csv --figure grid.png
+python benchmarks/contract_grid.py --output local-results/grid --lock local-results/bench.lock
+python benchmarks/contract_grid_report.py --input local-results/grid/runs.json.xz
+```
+
+The record contains the root seed, source hashes and all contracts. For each
+method, `pilots` follows the path ladder from 16 upward. Each trial stores
+price, elapsed nanoseconds and load at the start. In `fits` the first field
+is the coefficient. The last fitted coefficient applies to `holdout`.
+Timings vary by machine. Small numerical differences can change which
+budget passes.
 
 ## Timing on a quiet machine
 
