@@ -4,6 +4,7 @@ import csv
 from datetime import datetime
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import numpy as np
 
@@ -11,6 +12,8 @@ from benchmarks import btc_surface as v1
 
 
 def diagnose(folder, date):
+    if folder.resolve().is_relative_to(v1.ROOT):
+        raise ValueError("Keep the raw archive cache outside the repository")
     rows = list(csv.DictReader(v1.archive(folder, date)))
     x, t, held, band, _ = v1.chain(rows, date)
     books = defaultdict(dict)
@@ -46,6 +49,13 @@ def diagnose(folder, date):
     if np.any(premiums <= 0):
         raise ValueError("Alternative forward violates intrinsic bound")
     alt = v1.implied(xx, t, premiums)
+    # Separate the parameter cap from the model family on August data only.
+    lo, hi = v1.BOUNDS
+    with patch.object(v1, "BOUNDS", (lo, (*hi[:3], 12., hi[4]))):
+        _, wide = v1.calibrate(x[~held], t[~held], band[:, ~held])
+    prices = v1.Premium(x, t)(wide)
+    print("xi cap 12", wide, "QuantLib gap", max(abs(prices-v1.quantlib(x, t, wide))),
+          v1.score(band[:, held], v1.implied(x, t, prices)[held]))
     tight = band[2]-band[0] <= .02
     for name, z, data, train in [
         ("original", x, band, ~held), ("tight parity", xx, alt, ~held),

@@ -30,7 +30,7 @@ def archive(folder, date, spot, hashes):
     else:
         data = path.read_bytes()
     digest = sha256(data).hexdigest()
-    if hashes.setdefault(name, digest) != digest:
+    if hashes.get(name) != digest:
         raise ValueError(f"Archive changed: {name}")
     with ZipFile(io.BytesIO(data)) as z:
         rows = z.read(name[:-4]+".csv").decode()
@@ -121,8 +121,7 @@ def write(folder, output):
     folder.mkdir(exist_ok=True, parents=True)
     output.mkdir(exist_ok=True, parents=True)
     manifest = STUDY/"archives.sha256"
-    hashes = {n: h for h, n in (line.split() for line in manifest.read_text().splitlines())} \
-        if manifest.exists() else {}
+    hashes = {n: h for h, n in (line.split() for line in manifest.read_text().splitlines())}
     for date in DATES:
         for spot in (True, False):
             archive(folder, date, spot, hashes)
