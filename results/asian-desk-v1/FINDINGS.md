@@ -143,7 +143,7 @@ The remaining study commands work offline.
 ```sh
 python -m pip install . -r requirements-reproduce.txt
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
-cache="$HOME/.cache/cv-push/mc-desk"
+cache="$HOME/.cache/asian-desk-v1"
 nice -n 15 python benchmarks/asian_data.py "$cache/raw"
 nice -n 15 python benchmarks/run_asian_desk.py "$cache/raw" dev "$cache/replay"
 nice -n 15 python benchmarks/run_asian_desk.py "$cache/raw" test "$cache/replay"
