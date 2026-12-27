@@ -21,6 +21,8 @@ The contract is at the money with twelve monthly fixings, one year and no intere
 
 The finite-volatility predictions retain the drift, strike density, geometric payoff and conditional spread moments. No constants were fitted. On this six-row Black-Scholes grid the largest relative difference from simulation was 9.26%. The limiting powers alone overstate the smoothed gain by 94% at 80% volatility. The 10% comparison does not extend to the Heston cases or to other strikes.
 
+These predictions were recorded with 20,001 evenly spaced integration points. `mcpricing/scaling.py` now uses 48 Gauss-Legendre points, which moves each prediction by at most 0.03%. Rerunning gives 9.27% for the largest difference. The simulated gains are unchanged.
+
 ## Heston
 
 Cases B and C of [heston-reference-v1](../heston-reference-v1/FINDINGS.md), with the whole variance process multiplied by a constant. "Total variance" is the mean of the integral of `v` up to maturity.
