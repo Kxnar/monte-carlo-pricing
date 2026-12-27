@@ -134,6 +134,75 @@ Vega is taken with respect to a relative change of all volatilities. Under Hesto
 - **When a deterministic price is available.** The [recursions](REFERENCE_PRICES.md) reached a price RMSE of 0.00001 on all six [timed contracts](../results/frontier-v1/FINDINGS.md). Which method was fastest depended on the contract and target.
 - **Tried and not kept.** Sampling the variance from an exponentially tilted law handles the first problem in principle. Tilting a noncentral chi-square gives another one, so the weights are exact and cheap. In case C at strike 80 it cut the variance only about 3.5 times, at the price of a pilot run.
 
+## Reading the demo
+
+In the [browser example](../demo/index.html), only 50 of the 8,192 paths needed a
+correction. On those paths the strike fell between the two averages.
+
+The stock starts at 100 and the strike is 100. The option runs for a year with twelve monthly
+observations, 20% volatility and no interest or dividends. The dashed line on the right uses the textbook
+method, which corrects the estimate using the known price of a put on the geometric average.
+The [picture](../demo/paths.png) shows one run under Black–Scholes, with seed 2026. Try raising the volatility
+and extending the contract to see the gap between the averages grow.
+
+### Where did it miss?
+
+**The pricing rule missed the error target on 3 of 24 new contracts.** The number of paths
+looked sufficient in the pilot runs. On fresh draws the root mean square price error
+exceeded 0.005 on all three. Both textbook methods passed on those contracts.
+[All 24 results](../results/contract-grid-v2/FINDINGS.md)
+
+**The 95% intervals contained the reference price only 75.4% of the time** in one test.
+A simulation can see so few large corrections that it reports a narrow interval.
+This happened with a version of the split that averages over one of the random inputs
+(the smoothed split) at strike 80 in [Heston case C](../results/heston-reference-v1/FINDINGS.md),
+where volatility itself varies sharply. The test used 2,048 trials with 256 paths each.
+With 4,096 paths, coverage rose to 91.6%. [Interval checks](../results/split-v1/FINDINGS.md)
+
+**More paths cannot fix a time step that’s too large.** In the same model, with spot
+and strike both 100, the textbook control used monthly steps. The root mean square bias
+across pilot fits was 0.000759, about 7.6 times the target of 0.0001.
+A [40.6-million-path check](../results/frontier-v1/FINDINGS.md) missed by 9.4 sampling standard errors.
+
+**A small sampling error can hide an inaccurate integral.** On one eight-year put,
+using six integration points would have overpriced it by 0.164. The package flagged
+that contract, but missed six others with large errors on individual paths and small
+errors on average. [Checking the conditional integral](../results/numerical-error-v1/FINDINGS.md)
+
+### How much noise can we remove?
+
+Variance measures how much the simulated payouts vary from path to path. At 20% volatility
+in the [Black–Scholes experiment](../results/scaling-law-v1/FINDINGS.md), the split reduced
+variance by a factor of about 105,000. The textbook control reduced it by 1,469. These compare
+one path at a time and exclude the cost of computing it.
+
+I predicted the variance reduction for the textbook control, split and smoothed split
+without fitting any parameters. Across six volatilities from 5% to 80%, **all 18 predictions were within 10% of simulation**.
+The largest difference was 9.26% in the recorded study and 9.27% with the current
+integration rule. The contracts had the same strike, spot and schedule as the demo’s
+starting contract.
+
+For small volatility, write `h = σ√T`. The gains for the geometric control, split and
+smoothed split grow in proportion to `h⁻²`, `h⁻³` and `h⁻⁴`. This requires fixed relative
+observation dates, with log moneyness and carry shrinking at least as fast as `h`.
+The predictions retain terms that depend on volatility. Using the limiting constants
+alone missed by up to 94%. [Derivation and assumptions](#4-how-the-three-gains-scale)
+
+![Variance gains under Black-Scholes and two Heston models](../results/scaling-law-v1/law.png)
+
+### What did it cost at the same accuracy?
+
+The [rule fixed before testing](../results/contract-grid-v2/PLAN.md) used the smoothed split
+with ordinary Monte Carlo when `σ√T < 0.8` and with rotated Sobol points otherwise.
+The rotated split alone passed all 24 contracts. I kept the original rule for scoring.
+
+The fitted geometric controls missed on six contracts with ordinary Monte Carlo and one
+with scrambled Sobol points. All three methods passed on 15 contracts. The rule was
+faster on all 15. Across the 20 where the rule and Sobol control passed, the median
+ratio of control time to split time was 3.61. These timings cover repeat pricing.
+The study reports setup, fitting and budget selection costs separately.
+[Timing tables](../results/contract-grid-v2/FINDINGS.md) · [Quiet repeat](../results/contract-grid-v2-quiet/FINDINGS.md)
+
 ## References
 
 - M. Curran (1994), Valuing Asian and portfolio options by conditioning on the geometric mean price, *Management Science* 40(12).
