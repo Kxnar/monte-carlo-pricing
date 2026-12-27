@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Same paths, less noise · Monte Carlo pricing</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper:#fbfaf6; --ink:#182328; --muted:#536166; --line:#cdd2ce;
+    --grid:#dfe2dd; --blue:#095bad; --orange:#b54817; --path:#42749b;
+  }
+  @media (prefers-color-scheme:dark) {
+    :root {
+      --paper:#121a20; --ink:#f5f3e9; --muted:#adbcc5; --line:#414e56;
+      --grid:#2b3942; --blue:#71b9ff; --orange:#ffa673; --path:#7db6e8;
+    }
+  }
+  * {box-sizing:border-box}
+  body {
+    margin:0 auto; width:min(1080px,90%); background:var(--paper); color:var(--ink);
+    font:16px/1.55 Arial,sans-serif; font-variant-numeric:tabular-nums;
+  }
+  header, .row, label, .key, .controls, .actions {display:flex; align-items:center; justify-content:space-between}
+  header {padding:21px 0 15px; border-bottom:1px solid var(--ink)}
+  .brand, .model, .cap {font:600 12px/1.4 Arial,sans-serif; letter-spacing:.12em; text-transform:uppercase}
+  .brand {display:flex; align-items:center; gap:10px}
+  .model, .cap, .note {color:var(--muted)}
+  svg {color:var(--blue)}
+  h1, h2, .story {font:normal 1em/1.14 Georgia,serif; letter-spacing:-.04em; margin:0}
+  h1 {font-size:clamp(43px,5.4vw,76px); margin:32px 0 14px}
+  em, .split {color:var(--blue)}
+  .plain, #strikeLine {color:var(--orange)}
+  #strikeLine:before {content:""; display:inline-block; width:19px; border-top:2px dashed; vertical-align:middle; margin-right:6px}
+  p {margin:0 0 16px}
+  .intro {max-width:745px; font-size:19px; line-height:1.5; margin-bottom:28px}
+  .controls {padding:17px 0 12px; gap:5%; border-block:1px solid var(--line)}
+  .field {flex:1; min-width:0}
+  label {font-weight:bold; font-size:14px}
+  output {color:var(--blue); font-weight:600}
+  input {display:block; width:100%; margin:0; height:27px; cursor:pointer; accent-color:var(--blue)}
+  .actions {gap:8px}
+  button {font:600 14px Arial,sans-serif; color:inherit; background:none; border:1px solid var(--line);
+          border-radius:5px; cursor:pointer; padding:0 14px; min-height:43px}
+  button:hover {border-color:var(--blue); color:var(--blue)}
+  button:focus-visible, input:focus-visible, summary:focus-visible {outline:3px solid var(--orange); outline-offset:3px}
+  #fresh {background:var(--ink); color:var(--paper); border-color:transparent}
+  #fresh:hover {background:var(--blue)}
+  #play {width:86px}
+  .link {font:inherit; color:var(--blue); padding:0; border:none; min-height:0; text-decoration:underline; text-underline-offset:3px}
+  .charts, .explain {display:grid; grid-template-columns: 2fr 3fr; gap:5%}
+  .charts {padding:28px 0 22px}
+  figure {margin:0; min-width:0}
+  .row {font-size:14px; gap:8px; min-height:28px}
+  h3 {font-size:17px; margin:0; letter-spacing:-.02em}
+  canvas {display:block; width:100%; height:248px}
+  .note, .key, figcaption {font-size:14px}
+  .key {flex-wrap:wrap; gap:4px 12px; margin-top:6px}
+  .key span {white-space:nowrap}
+  .key span:before {content:""; display:inline-block; vertical-align:middle; width:19px;
+                   border-top:3px solid; margin-right:6px}
+  .key .control:before {border-top-style:dashed}
+  .key b {margin-left:4px}
+  .story {font-size:clamp(21px,2.15vw,30px); line-height:1.45; letter-spacing:-.025em; margin:0 0 5px}
+  .story b {font-weight:normal; white-space:nowrap}
+  .result {padding:19px 0 22px; border-block:1px solid var(--line)}
+  #bands {margin:0}
+  .explain {padding:44px 0 24px}
+  h2 {font-size:36px; margin:0 0 18px}
+  #parts {height:196px}
+  .limits {border-top:1px solid var(--line); padding:30px 0 18px}
+  .limits p, details p {max-width:740px}
+  details {border-top:1px solid var(--line); padding:18px 0 48px}
+  summary {font-weight:bold; cursor:pointer; margin-bottom:14px}
+  @media(max-width:1100px) {
+    .controls {gap:3%}
+    .key {margin-top:4px}
+    .key b {display:block; margin-left:25px}
+    .charts, .explain {gap:3%}
+    label {font-size:13px}
+  }
+  @media(max-width:790px) {
+    body {width:min(91%,600px)}
+    .model, .brand {font-size:10px; letter-spacing:.08em}
+    header {padding:12px 0}
+    .brand {gap:6px}
+    h1 {font-size:clamp(30px,9vw,54px); margin:20px 0 9px}
+    .intro {font-size:16px; line-height:1.45; margin-bottom:16px}
+    .controls {flex-wrap:wrap; gap:8px 5%; padding:10px 0 14px}
+    label {flex-wrap:wrap; column-gap:5px}
+    .actions {width:100%}
+    #fresh {flex:1}
+    #play {width:30%}
+    .row {flex-wrap:wrap}
+    .charts, .explain {grid-template-columns:1fr; gap:18px; padding:18px 0}
+    canvas {height:208px}
+    #stocks {height:150px}
+    .key {font-size:13px; gap:4px}
+    .key span:before {width:15px}
+    .key b {margin-left:0}
+    .story {font-size:21px}
+    .result {padding:14px 0}
+    h2 {font-size:30px}
+    h3 {font-size:16px}
+    .row {font-size:13px}
+    .explain {gap:0; padding:26px 0}
+  }
+  @media(max-width:450px) {
+    label {display:block}
+    output {display:block}
+    .model {letter-spacing:0}
+    .cap {font-size:10px}
+  }
+</style>
+<header>
+  <span class="brand">
+    <svg width="34" height="23" viewBox="0 0 34 23" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+      <path d="M1 12L7 5L13 10L20 3L26 6L33 1M1 12L7 14L13 9L20 14L26 10L33 12M1 12L7 18L13 14L20 21L26 17L33 22"/>
+    </svg>
+    Monte Carlo pricing
+  </span>
+  <span class="model">Black–Scholes</span>
+</header>
+<main>
+  <h1>Same paths, <em>less noise.</em></h1>
+  <p class="intro">An Asian put pays the difference if the average stock price falls below the strike.
+    Watch three estimates of its price on the same random paths.</p>
+  <noscript>Enable JavaScript to run this simulation offline.</noscript>
+  <div class="controls">
+    <div class="field">
+      <label for="strike">Strike <output id="strikeValue" for="strike"></output></label>
+      <input id="strike" type="range" min="80" max="120" value="100">
+    </div>
+    <div class="field">
+      <label for="vol">Volatility <output id="volValue" for="vol"></output></label>
+      <input id="vol" type="range" min="10" max="150" step="5" value="20">
+    </div>
+    <div class="field">
+      <label for="years">Maturity <output id="yearsValue" for="years"></output></label>
+      <input id="years" type="range" min="0.5" max="4" step="0.5" value="1">
+    </div>
+    <div class="actions">
+      <button id="fresh">New random paths</button>
+      <button id="play">Pause</button>
+    </div>
+  </div>
+  <section id="experiment" aria-label="Simulation">
+    <div class="charts">
+      <figure>
+        <div class="row"><h3>Stock paths</h3><span class="note" id="strikeLine"></span></div>
+        <canvas id="stocks" role="img" aria-label="Sample stock paths starting at 100. Dashed line marks the strike."></canvas>
+        <figcaption class="note" id="schedule"></figcaption>
+      </figure>
+      <figure>
+        <div class="row"><h3>Running price</h3><span>Reference <b id="ref"></b></span>
+          <button class="link" id="zoom" aria-pressed="false">Linear scale</button></div>
+        <canvas id="race" role="img" aria-label="Running price estimates and sampling error bands against the reference. Values below."></canvas>
+        <figcaption class="key">
+          <span class="plain">Plain <b id="p0"></b></span>
+          <span class="control">Geometric control <b id="p1"></b></span>
+          <span class="split">Split <b id="p2"></b></span>
+        </figcaption>
+      </figure>
+    </div>
+    <div class="result">
+      <p class="story" id="story">After <span id="completed"></span> paths, <b class="plain">plain is <span id="plainGap"></span></b>
+        from the reference and <b class="split">the split is <span id="splitGap"></span></b> away.</p>
+      <p class="note" id="bands"></p>
+      <span id="status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
+    </div>
+  </section>
+  <section class="explain">
+    <div>
+      <h2>What’s left to simulate?</h2>
+      <p>Plain Monte Carlo averages the payout on every path. The textbook method uses a related option we can price exactly. Its payout depends on the geometric average, the twelfth root of the product of the twelve prices.</p>
+      <p>The geometric average never exceeds the ordinary average. So we can price one part exactly and simulate a correction only when the strike falls between the two averages.</p>
+    </div>
+    <figure>
+      <canvas id="parts" role="img" aria-label="Breakdown of the reference price into the known part and the remaining correction."></canvas>
+      <figcaption id="breakdown"></figcaption>
+    </figure>
+  </section>
+  <section class="limits">
+    <h2>When does the split lose its edge?</h2>
+    <p>As volatility rises, the averages can move further apart. The correction gets larger and more variable.
+      <button class="link" id="stress">Try 150% volatility over four years</button> or
+      <button class="link" id="reset">return to the starting contract</button>.</p>
+    <p id="comparison"></p>
+  </section>
+  <details>
+    <summary>How the prices and bands are calculated</summary>
+    <p>Black–Scholes with spot 100, zero interest and dividends, and twelve equally spaced observations excluding today.
+      Changing the contract reuses the shocks. New random paths changes the seed. Replay keeps it.</p>
+    <p>For strike K, arithmetic average A and geometric average G, the plain payout is max(K − A, 0).
+      The geometric control subtracts β times the difference between max(K − G, 0) and its exact mean.
+      We fit β on <span id="pilot"></span> separate pilot paths, excluded from the plotted counts.</p>
+    <p>The split starts with a quantity whose mean we know exactly. It equals K − A if G &lt; K and zero otherwise.
+      This term goes negative when G &lt; K &lt; A. Adding back A − K on those paths restores the zero payout.
+      This is the unsmoothed split. No coefficient is fitted.</p>
+    <p>Each horizontal tick on the running price plot represents four times as many paths as the previous tick. The default price axis uses an inverse hyperbolic sine centred on the reference to make small differences visible. Switch to a linear scale to compare distances directly.</p>
+    <p>The reference uses numerical integration of the distribution of the sum of prices, independent of the simulation.
+      The bands use the sample standard deviation divided by the square root of the path count.
+      They describe sampling uncertainty at each count. They can be much too narrow when few paths contribute.</p>
+    <p id="run"></p>
+  </details>
+</main>
+<script id="pricing">
+// Twelve equally spaced observations, spot 100, no interest or dividends.
+const dates = 12, spot = 100;
+const density = x => Math.exp(-x*x/2) / Math.sqrt(2*Math.PI);
+
+function normalCDF(x) {
+  // Taylor series for (Phi(x) - 1/2) / phi(x).
+  if (Math.abs(x) >= 8.3) return x > 0 ? 1 : 0;
+  let sum = x, term = x;
+  for (let k = 3; k < 201; k += 2) {
+    term *= x*x/k;
+    if (sum + term === sum) break;
+    sum += term;
+  }
+  return Math.min(1, Math.max(0, 0.5 + density(x)*sum));
+}
+
+function contract(strike, volatility, years) {
+  const sd = volatility * Math.sqrt(years/dates);
+  const drift = -sd*sd/2;
+  // Cov(log S_j, log G). Each increment appears in all the later prices.
+  let c = 0;
+  const covariance = Array.from({length: dates}, (_, i) => c += sd*sd*(dates-i)/dates);
+  const variance = covariance.reduce((a,b) => a+b)/dates;
+  const mean = Math.log(spot) + drift*(dates+1)/2;
+  const below = shift => normalCDF((Math.log(strike)-mean-shift)/Math.sqrt(variance));
+  const cash = strike*below(0);
+  const geometric = cash - Math.exp(mean+variance/2)*below(variance);
+  const known = cash - spot*covariance.map(below).reduce((a,b) => a+b)/dates;
+  return {strike, sd, drift, known, geometric};
+}
+
+// Carverhill–Clewlow recursion from mcpricing/convolution.py, price only.
+// Track mass on a uniform grid for the log of the remaining sum of fixings.
+// Integrate the first return analytically so the payoff kink misses the grid.
+function reference({strike, sd, drift}) {
+  const step = sd/3;
+  let nodes, mass;
+  for (let n = 1; n < dates; n++) {
+    const margin = 10*Math.sqrt(n)*sd;
+    const low = Math.log(n) + drift*(n+1)/2 - margin;
+    const count = 1 + Math.ceil((Math.log(n)+margin-low)/step);
+    const grid = Float64Array.from({length: count}, (_, i) => low + i*step);
+    const next = new Float64Array(count);
+    if (n === 1) {
+      for (let i = 0; i < count; i++) next[i] = density((grid[i]-drift)/sd)*step/sd;
+    } else {
+      nodes.forEach((u, j) => {
+        const centre = Math.log1p(Math.exp(u)) + drift;
+        const mid = (centre-low)/step;
+        // Skip Gaussian tails further than ten standard deviations.
+        const end = Math.min(count, Math.ceil(mid+30));
+        for (let i = Math.max(0, Math.floor(mid-30)); i < end; i++) {
+          next[i] += mass[j]*density((grid[i]-centre)/sd)*step/sd;
+        }
+      });
+    }
+    nodes = grid;
+    mass = next;
+  }
+  return nodes.reduce((value, u, i) => {
+    const scale = spot*(1+Math.exp(u))/dates;
+    const d = (Math.log(strike/scale)-drift)/sd;
+    return value + mass[i]*(strike*normalCDF(d)-scale*normalCDF(d-sd));
+  }, 0);
+}
+
+function shocks(seed) {
+  // Mulberry32, then Box–Muller. Keep both normals from each pair.
+  function uniform() {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let x = Math.imul(seed ^ seed >>> 15, seed | 1);
+    x ^= x + Math.imul(x ^ x >>> 7, x | 61);
+    return (((x ^ x >>> 14) >>> 0) + 0.5)/4294967296;
+  }
+  const z = new Float64Array(dates);
+  return () => {
+    for (let i = 0; i < dates; i += 2) {
+      const r = Math.sqrt(-2*Math.log(uniform())), angle = 2*Math.PI*uniform();
+      z[i] = r*Math.cos(angle);
+      z[i+1] = r*Math.sin(angle);
+    }
+    return z;
+  };
+}
+
+function path({sd, drift, strike}, z, prices) {
+  let logS = Math.log(spot), sum = 0, logs = 0;
+  for (let i = 0; i < dates; i++) {
+    logS += drift + sd*z[i];
+    const s = Math.exp(logS);
+    if (prices) prices.push(s);
+    sum += s;
+    logs += logS;
+  }
+  const a = sum/dates, g = Math.exp(logs/dates);
+  return {plain: Math.max(strike-a, 0), geo: Math.max(strike-g, 0),
+          remainder: g < strike ? Math.max(a-strike, 0) : 0};
+}
+
+const pilotSize = 2048;
+function fit(model, draw) {
+  let x = 0, y = 0, xx = 0, xy = 0;
+  for (let i = 1; i <= pilotSize; i++) {
+    const {plain, geo} = path(model, draw());
+    const delta = geo-x;
+    x += delta/i;
+    y += (plain-y)/i;
+    xx += delta*(geo-x);
+    xy += delta*(plain-y);
+  }
+  return xx > 0 ? xy/xx : 0;
+}
+
+function simulation(model, draw, beta) {
+  const means = [0,0,0], sums = [0,0,0];
+  let n = 0, hits = 0;
+  function update(i, value) {
+    const delta = value-means[i];
+    means[i] += delta/n;
+    sums[i] += delta*(value-means[i]);
+  }
+  return {
+    add(prices) {
+      const {plain, geo, remainder} = path(model, draw(), prices);
+      n++;
+      if (remainder > 0) hits++;
+      update(0, plain);
+      update(1, plain-beta*(geo-model.geometric));
+      update(2, model.known+remainder);
+    },
+    snapshot() {
+      return {n, hits, means: means.slice(), se: sums.map(s => Math.sqrt(s/(n*(n-1))))};
+    }
+  };
+}
+</script>
+<script>
+const $ = id => document.getElementById(id);
+function write(id, value) {
+  const element = $(id);
+  if (element.textContent !== String(value)) element.textContent = value;
+}
+const format = n => n.toLocaleString('en-US');
+const price = x => x !== 0 && Math.abs(x) < 0.00005 ? x.toExponential(2) : x.toFixed(5);
+const gap = x => x === 0 ? '0' : Math.abs(x).toPrecision(3);
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const theme = matchMedia('(prefers-color-scheme: dark)');
+const total = 8192, start = 32, duration = 12000;
+let model, target, beta, sim, point, seed = 2026, linear = false;
+let paths, historyPoints, frame, playing, elapsed, lastTime;
+
+function plot(id) {
+  const canvas = $(id), w = canvas.clientWidth, h = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(w*scale)) canvas.width = Math.round(w*scale);
+  if (canvas.height !== Math.round(h*scale)) canvas.height = Math.round(h*scale);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(scale,0,0,scale,0,0);
+  ctx.clearRect(0,0,w,h);
+  const style = getComputedStyle(canvas);
+  const colour = name => style.getPropertyValue('--'+name).trim();
+  function line(points, ink, weight=1, dash=[], opacity=1, fill=false) {
+    ctx.beginPath();
+    for (const [x,y] of points) ctx.lineTo(x,y);
+    ctx.setLineDash(dash);
+    ctx.lineWidth = weight;
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = ctx.fillStyle = colour(ink);
+    if (fill) ctx.fill();
+    else ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  function label(value, x, y, align='center', ink='muted', bold=false) {
+    ctx.fillStyle = colour(ink);
+    ctx.font = bold ? 'bold 14px Arial' : '12px Arial';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(value,x,y);
+  }
+  return {w,h,line,label};
+}
+
+function drawStocks() {
+  const {w,h,line,label} = plot('stocks');
+  const logarithmic = model.sd*Math.sqrt(dates) > 0.55;
+  const map = logarithmic ? Math.log : x => x;
+  const values = paths.flat().concat(model.strike).map(map);
+  const low = Math.min(...values), high = Math.max(...values);
+  const x = i => 38 + (w-50)*i/dates;
+  const y = v => 15 + (h-46)*(high-map(v))/(high-low);
+  const step = (high-low)/4;
+  for (let i = 0; i <= 4; i++) {
+    const tick = low+i*step;
+    const value = logarithmic ? Math.exp(tick) : tick;
+    const rounded = value < 1 ? +value.toPrecision(1) : Math.round(value);
+    line([[x(0),y(rounded)],[x(dates),y(rounded)]],'grid');
+    label(rounded >= 1000 ? (rounded/1000).toFixed(1)+'k' : rounded,32,y(rounded),'right');
+  }
+  const count = Math.round(24+48*elapsed/duration);
+  const trace = p => p.map((s,i) => [x(i),y(s)]);
+  for (const p of paths.slice(1,count)) line(trace(p),'path',1.25,[],0.27);
+  line(trace(paths[0]),'blue',2.3);
+  line([[x(0),y(model.strike)],[x(dates),y(model.strike)]],'orange',1.7,[5,4]);
+  for (const i of [0,3,6,9,12]) label(i || 'Now',x(i),h-11);
+  write('schedule',count+' sample paths · 12 observations'+(logarithmic ? ' · log scale' : ''));
+}
+
+function drawRace() {
+  const {w,h,line,label} = plot('race');
+  const methods = [0,1,2];
+  const colours = ['orange','ink','blue'];
+  const x = n => 66 + (w-84)*Math.log(n/start)/Math.log(total/start);
+  let span = 0;
+  for (const p of historyPoints) {
+    for (const i of methods) span = Math.max(span,Math.abs(p.means[i]-target)+1.96*p.se[i]);
+  }
+  // A symmetric log-like scale keeps all three traces legible near the reference.
+  // The linear view uses the same limits and the same price observations.
+  span = Math.max(span,1e-12)*1.04;
+  const stretch = Math.asinh(200);
+  const y = v => {
+    const d = (v-target)/span;
+    const offset = linear ? d : Math.asinh(200*d)/stretch;
+    return 14 + (h-44)*(1-offset)/2;
+  };
+  for (let i = -3; i <= 3; i++) {
+    const value = target+span*(linear ? i/3 : Math.sinh(stretch*i/3)/200);
+    const tick = Math.abs(value) < 0.001 && value !== 0 ? value.toExponential(2)
+      : value.toFixed(i ? Math.max(1,Math.min(5,2-Math.floor(Math.log10(Math.abs(value-target))))) : 5);
+    line([[x(start),y(value)],[x(total),y(value)]],i ? 'grid':'ink',1,i ? []:[2,3]);
+    label(tick,59,y(value),'right',i ? 'muted':'ink');
+  }
+  for (const n of [32,128,512,2048,8192]) label(format(n),x(n),h-11);
+  function series(i, sign) {
+    return historyPoints.map(p => [x(p.n),y(p.means[i]+sign*1.96*p.se[i])]);
+  }
+  for (const i of methods) {
+    line(series(i,1).concat(series(i,-1).reverse()),colours[i],1,[],0.15,true);
+  }
+  for (const i of methods) {
+    const points = series(i,0);
+    line(points,colours[i],i === 2 ? 2.5 : 2,i === 1 ? [5,3] : []);
+    const [a,b] = points.at(-1);
+    line([[a-3,b-3],[a+3,b-3],[a+3,b+3],[a-3,b+3]],colours[i],1,[],1,true);
+  }
+}
+
+function drawParts() {
+  const {w,line,label} = plot('parts');
+  const correction = target-model.known;
+  const fraction = correction/target;
+  const split = w*(1-fraction);
+  function bar(left,right,top,ink) {
+    line([[left,top],[right,top],[right,top+26],[left,top+26]],ink,1,[],1,true);
+  }
+  label('Known part',0,16,'left','blue',true);
+  label(price(model.known),0,36,'left','blue');
+  label('Correction',w,16,'right','orange',true);
+  label(price(correction),w,36,'right','orange');
+  bar(0,split,54,'blue');
+  bar(split,w,54,'orange');
+  // Enlarge the rightmost portion without inflating its share in the full bar.
+  const unit = 10**Math.floor(Math.log10(4*fraction));
+  const width = Math.min(1,Math.ceil(4*fraction/unit)*unit);
+  const left = w*(1-width);
+  line([[left,81],[0,136],[w,136],[w,81]],'path',1,[],0.10,true);
+  line([[left,81],[0,136]],'muted',1,[3,3]);
+  line([[w-1,81],[w-1,136]],'muted',1,[3,3]);
+  const edge = w*(1-fraction/width);
+  bar(0,edge,136,'blue');
+  bar(edge,w,136,'orange');
+  label(width < 1 ? 'Last '+Number((100*width).toPrecision(3))+'% of the reference price, enlarged' : 'Full reference price',w/2,182);
+}
+
+function render() {
+  drawStocks();
+  drawRace();
+  const {n, hits, means, se} = point;
+  means.forEach((m,i) => write('p'+i,price(m)));
+  write('completed',format(n));
+  write('plainGap',gap(means[0]-target));
+  write('splitGap',gap(means[2]-target));
+  write('bands',(linear ? 'Linear price scale. ' : 'Price scale magnified near the reference. ')+
+    'Path counts quadruple at each tick. Bands show ±1.96 standard errors.'+
+    (hits < 10 ? ' Too few corrections to trust the split band.' : ''));
+  write('breakdown','The correction accounts for '+(100*(target-model.known)/target).toPrecision(3)+
+    '% of the reference price. On '+format(hits)+' of these '+format(n)+' paths, the strike fell between the averages.');
+  write('comparison','Estimated sampling errors on this run are '+gap(se[0])+' for plain Monte Carlo, '+
+    gap(se[1])+' for the geometric control and '+gap(se[2])+' for the split. '+
+    (hits < 10 ? 'A small or zero sample error can just mean the simulation missed rare payouts.'
+      : se[2] > se[1] ? 'The geometric control has the smaller error estimate here.'
+      : 'The split has the smaller error estimate of the two controls here.'));
+  if (!playing) write('status',$('story').textContent);
+  write('play',playing ? 'Pause' : n === total ? 'Replay' : 'Resume');
+}
+
+// Store checkpoints at fixed path counts so the trace is independent of frame rate.
+function advance() {
+  const limit = Math.round(start*(total/start)**(elapsed/duration));
+  while (point.n < limit) {
+    const next = Math.min(total,Math.floor(point.n*1.012)+1);
+    if (next > limit) break;
+    for (let i = point.n; i < next; i++) {
+      if (i < 72) paths.push([spot]);
+      sim.add(i < 72 ? paths.at(-1) : undefined);
+    }
+    point = sim.snapshot();
+    historyPoints.push(point);
+  }
+  if (point.n === total) playing = false;
+  render();
+}
+
+function tick(now) {
+  if (now-lastTime < 40) {
+    frame = requestAnimationFrame(tick);
+    return;
+  }
+  elapsed = Math.min(duration,elapsed+now-lastTime);
+  lastTime = now;
+  advance();
+  if (playing) frame = requestAnimationFrame(tick);
+}
+
+function restart(animate = !reduced.matches) {
+  cancelAnimationFrame(frame);
+  const strike = +$('strike').value, vol = +$('vol').value, years = +$('years').value;
+  write('strikeValue',strike);
+  write('volValue',vol+'%');
+  write('yearsValue',years+(years === 1 ? ' year' : ' years'));
+  $('vol').setAttribute('aria-valuetext',vol+'%');
+  $('years').setAttribute('aria-valuetext',$('yearsValue').textContent);
+  write('strikeLine','Strike '+strike);
+  model = contract(strike,vol/100,years);
+  target = reference(model);
+  beta = fit(model,shocks(seed ^ 0xa5a5a5a5));
+  sim = simulation(model,shocks(seed),beta);
+  write('ref',price(target));
+  write('pilot',format(pilotSize));
+  write('run','Seed '+seed+' · fitted β '+beta.toFixed(5)+' · '+format(total)+' pricing paths per full run.');
+  paths = [];
+  historyPoints = [];
+  for (let n = 1; n <= start; n++) {
+    paths.push([spot]);
+    sim.add(paths.at(-1));
+  }
+  point = sim.snapshot();
+  historyPoints.push(point);
+  playing = animate;
+  elapsed = animate ? duration/4 : duration;
+  // Start partway along the horizontal axis so a trace is visible immediately.
+  advance();
+  drawParts();
+  lastTime = performance.now();
+  if (playing) frame = requestAnimationFrame(tick);
+}
+
+$('play').onclick = () => {
+  if (point.n === total) return restart(true);
+  playing = !playing;
+  cancelAnimationFrame(frame);
+  lastTime = performance.now();
+  if (playing) frame = requestAnimationFrame(tick);
+  render();
+};
+$('fresh').onclick = () => {
+  seed = crypto.getRandomValues(new Uint32Array(1))[0];
+  restart();
+};
+$('zoom').onclick = () => {
+  linear = !linear;
+  $('zoom').setAttribute('aria-pressed',linear);
+  write('zoom',linear ? 'Magnify centre' : 'Linear scale');
+  render();
+};
+for (const id of ['strike','vol','years']) $(id).oninput = () => restart();
+function preset(vol,years) {
+  $('strike').value = 100;
+  $('vol').value = vol;
+  $('years').value = years;
+  restart();
+  $('experiment').scrollIntoView({block:'center'});
+}
+$('stress').onclick = () => preset(150,4);
+$('reset').onclick = () => preset(20,1);
+reduced.onchange = () => restart();
+function redraw() {drawStocks(); drawRace(); drawParts()}
+theme.onchange = redraw;
+window.addEventListener('resize',redraw);
+restart();
+</script>
+</html>
