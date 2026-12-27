@@ -150,12 +150,15 @@ function drawSmile() {
   const series = Object.keys(colors);
   const values = series.flatMap(k=>day.mesh[k][slice]);
   const lo = Math.floor(Math.min(...values))-1, hi = Math.ceil(Math.max(...values))+1;
-  const x = i => 42+(w-65)*i/40;
+  const ticks = Array.from({length:5}, (_,j) => lo+(hi-lo)*j/4);
+  const labelRight = 6+Math.ceil(Math.max(...ticks.map(v=>c.measureText(pct(v)).width)));
+  const left = labelRight+7, step = (w-23-left)/40;
+  const x = i => left+step*i;
+  smile.onpointermove = smile.onpointerdown = e => select(Math.round((e.offsetX-left)/step));
   const y = v => h-36-(h-50)*(v-lo)/(hi-lo);
-  for (let j=0;j<=4;j++) {
-    const v = lo+(hi-lo)*j/4;
-    line([[42,y(v)],[w-23,y(v)]],color("line"));
-    label([35,y(v)],pct(v),"right");
+  for (const v of ticks) {
+    line([[x(0),y(v)],[x(40),y(v)]],color("line"));
+    label([labelRight,y(v)],pct(v),"right");
   }
   for (let i=0;i<=40;i+=10) label([x(i),h-16],strike(i));
   line([[x(selected),14],[x(selected),h-36]],color("soft"));
@@ -253,7 +256,6 @@ function select(i) {
   selected = clamp(i,0,40);
   drawSmile();
 }
-smile.onpointermove = smile.onpointerdown = e => select(Math.round((e.offsetX-42)*40/(smile.clientWidth-65)));
 smile.onkeydown = e => {
   if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
   e.preventDefault();
