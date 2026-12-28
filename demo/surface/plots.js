@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const mesh = el("mesh"), smile = el("smile"), expiry = el("expiry");
-const blue = "#075ca3", ink = "#142731", red = "#bd4012", grid = "#d6dddc";
+const style = getComputedStyle(document.body);
 let day, slice, selected, yaw = .56, pitch = .40, drag;
 const text = (id, value) => el(id).textContent = value;
 
@@ -21,15 +21,16 @@ function chart(canvas) {
     c.stroke();
   }
   function label([x,y], value, align="center") {
-    c.fillStyle = "#445a64";
+    c.fillStyle = style.getPropertyValue("--soft");
     c.textAlign = align;
     c.fillText(value, x, y);
   }
-  return {c,w,h,line,label};
+  return {c,w,h,line,label,blue:style.getPropertyValue("--blue"),ink:style.getPropertyValue("--ink"),
+          red:style.getPropertyValue("--rust"),grid:style.getPropertyValue("--grid")};
 }
 
 function drawSurface() {
-  const {w,h,line,label} = chart(mesh);
+  const {w,h,line,label,blue,grid} = chart(mesh);
   const rows = day.slices;
   const start = Math.sqrt(rows[0].days), end = Math.sqrt(rows.at(-1).days);
   const time = row => (Math.sqrt(row.days)-start)/(end-start);
@@ -79,7 +80,7 @@ function drawSurface() {
 }
 
 function drawSmile() {
-  const {c,w,h,line,label} = chart(smile);
+  const {c,w,h,line,label,blue,red,grid,ink} = chart(smile);
   const flat = 100*day.flat_iv;
   const top = Math.ceil(Math.max(...slice.line,flat)/5)*5+5;
   const low = Math.floor(Math.min(...slice.line,flat)/5)*5-5;
@@ -131,8 +132,6 @@ function choose(i) {
   text("flat",flat.toFixed(3));
   text("price",price.toFixed(3));
   text("delta",(price-flat).toFixed(3));
-  text("verdict", "Heston missed both targets. Its error exceeded 3 points and fewer than half its prices fell inside the spread. "+
-      (v.heston.rmse_pp < v.quadratic.rmse_pp ? "It still had the lowest error." : "The simple quadratic smile had the lowest error."));
   el("scores").replaceChildren();
   for (const [name,s] of [["Flat",v.flat],["Quadratic",v.quadratic],["Heston",v.heston]]) {
     const row = el("scores").insertRow();
@@ -186,5 +185,7 @@ el("reset").onclick = () => {yaw=.56;pitch=.40;drawSurface();};
 el("calm").onclick = () => choose(0);
 el("stress").onclick = () => choose(1);
 expiry.onchange = pickExpiry;
-window.onresize = () => {drawSurface();drawSmile();};
+function redraw() {drawSurface();drawSmile();}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",redraw);
+window.onresize = redraw;
 choose(1);

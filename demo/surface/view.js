@@ -202,14 +202,13 @@ function update() {
   for (const k of Object.keys(colors)) el(k).setAttribute("aria-pressed",String(k===model));
   text("range",day.range_pct.toFixed(2)+"% morning range");
   const s = day.validation[model];
-  text("summary",names[model]+" · "+s.rmse_pp.toFixed(2)+" points RMSE · "+s.inside+"/"+s.n+" inside the spread");
-  text("count",day.train+" strikes to fit, "+s.n+" to test. "+(day.previous ?
-       "The last column shows yesterday’s model on today’s test." : "This is the first morning in the pair."));
+  text("summary",names[model]+" · "+s.rmse_pp.toFixed(2)+" vol points RMSE · "+s.inside+"/"+s.n+" in spread");
+  text("count",day.train+" training strikes · "+s.n+" test strikes");
   el("scores").innerHTML = Object.entries(day.validation).map(([k,v])=>
     '<tr class="'+(k===model?"active":"")+'"><td>'+names[k]+'</td><td>'+v.rmse_pp.toFixed(2)+
     '</td><td>'+v.inside+'/'+v.n+'</td><td>'+(day.previous ? day.previous[k].rmse_pp.toFixed(2) : "·")+'</td></tr>').join("");
   text("warning",day.date === "2023-09-03" ?
-    "The selected Bates fit reached the solver limit on 3 September. Its parameters may still have been moving." : "");
+    "Bates hit the solver limit on 3 September. Convergence unconfirmed." : "");
   const flat = day.asian.flat;
   el("prices").innerHTML = ["flat","heston","bates"].map(k=>{
     const result = k==="flat" ? {price:flat} : day.asian[k][0];

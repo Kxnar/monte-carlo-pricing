@@ -1,0 +1,96 @@
+:root {
+  color-scheme: light dark;
+  --paper: #fff;
+  --ink: #171d26;
+  --soft: #495766;
+  --line: #bcc6cf;
+  --grid: #dfe5ea;
+  --blue: #064fa3;
+  --rust: #af3e12;
+  --teal: #007365;
+  --path: #42749b;
+  --control: #f2f4f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #14181d;
+    --ink: #edf0f3;
+    --soft: #b3bdc8;
+    --line: #46505c;
+    --grid: #303943;
+    --blue: #81bcff;
+    --rust: #ffa673;
+    --teal: #53e0be;
+    --path: #7db6e8;
+    --control: #222932;
+  }
+}
+* { box-sizing: border-box }
+body {
+  margin: auto;
+  width: min(1060px, 93%);
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.5 Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+header, nav, .row { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+header { padding: 18px 0 10px; border-bottom: 2px solid var(--ink) }
+header strong, h1, h2 { font-family: Georgia, 'Times New Roman', serif; line-height: 1.2 }
+header strong { font-size: 22px }
+nav { gap: 22px }
+nav [aria-current] { font-weight: bold }
+a, .link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px }
+.repo { font-weight: bold; margin-left: 12px }
+h1, h2, p, figure { margin: 0 }
+h1 { font-size: 31px; margin: 21px 0 4px }
+h2 { font-size: 21px }
+figure, section { min-width: 0 }
+p, small, figcaption, footer, .note { color: var(--soft); font-size: 14px }
+section p { margin-top: 7px }
+footer { padding: 12px 0 24px; margin-top: 18px; border-top: 1px solid var(--line) }
+.controls { padding: 10px 0; margin: 16px 0; border-block: 1px solid var(--line) }
+button, select {
+  color: var(--ink);
+  background: var(--control);
+  font: 14px Arial, sans-serif;
+  padding: 5px 12px;
+  min-height: 33px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  cursor: pointer;
+}
+button:hover, select:hover { border-color: var(--blue) }
+button[aria-pressed=true]:not(.link) { background: var(--ink); color: var(--paper); border-color: var(--ink) }
+.link { padding: 0; border: 0; background: none; min-height: 0; font-size: inherit }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px }
+label, .row { font-size: 14px }
+input { display: block; width: 100%; margin: 0; height: 25px; cursor: pointer; accent-color: var(--blue) }
+output, td, .number { font-family: 'Courier New', monospace }
+output { font-weight: bold; color: var(--blue) }
+canvas { display: block; width: 100% }
+#mesh { touch-action: none; cursor: grab }
+#mesh:active { cursor: grabbing }
+#smile { cursor: crosshair; touch-action: pan-y }
+.charts, .notes { display: grid; grid-template-columns: 1fr 1fr; gap: 4% }
+.notes { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px }
+th, td { padding: 5px 0; text-align: right; border-bottom: 1px solid var(--grid) }
+th { font-weight: normal; color: var(--soft); border-color: var(--line) }
+th:first-child, td:first-child { font-family: Arial, sans-serif; text-align: left }
+@media (max-width: 800px) {
+  body { width: min(93%, 630px) }
+  header { flex-wrap: wrap; padding: 12px 0 8px }
+  header strong { font-size: 19px }
+  nav { order: 1; width: 100%; gap: 5px; font-size: 14px }
+  .repo { margin: 0; font-size: 14px }
+  h1 { font-size: 26px; margin-top: 16px }
+  h2 { font-size: 19px }
+  .charts, .notes { grid-template-columns: 1fr; gap: 20px }
+  button, select { padding: 6px 8px; min-height: 36px }
+  .row, table, figcaption, p, small, .note { font-size: 13px }
+}
+@media (max-width: 400px) {
+  nav, .repo, table { font-size: 12px }
+  header strong { font-size: 17px }
+}

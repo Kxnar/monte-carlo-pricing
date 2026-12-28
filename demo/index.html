@@ -2,134 +2,58 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Same paths, less noise · Monte Carlo pricing</title>
+<link rel="stylesheet" href="common.css">
+<title>Asian put pricing · Monte Carlo pricing</title>
 <style>
-  :root {
-    color-scheme: light dark;
-    --paper:#fbfaf6; --ink:#182328; --muted:#536166; --line:#cdd2ce;
-    --grid:#dfe2dd; --blue:#095bad; --orange:#b54817; --path:#42749b;
+  .controls, label, .key { display: flex; align-items: center; justify-content: space-between }
+  .controls { gap: 4% }
+  .field { flex: 1; min-width: 0 }
+  #play { width: 80px }
+  .charts { grid-template-columns: 2fr 3fr }
+  .charts .row { flex-wrap: wrap; gap: 3px 8px }
+  .plain, #strikeLine { color: var(--rust) }
+  .split { color: var(--blue) }
+  canvas { height: 255px }
+  table { table-layout: fixed }
+  th:first-child { width: 34% }
+  #parts { height: 196px }
+  .key { color: var(--ink); flex-wrap: wrap; gap: 4px 10px }
+  .key span:before, #strikeLine:before {
+    content: ""; display: inline-block; vertical-align: middle;
+    width: 18px; border-top: 2px solid; margin-right: 6px;
   }
-  @media (prefers-color-scheme:dark) {
-    :root {
-      --paper:#121a20; --ink:#f5f3e9; --muted:#adbcc5; --line:#414e56;
-      --grid:#2b3942; --blue:#71b9ff; --orange:#ffa673; --path:#7db6e8;
-    }
+  .key .control:before, #strikeLine:before { border-top-style: dashed }
+  #status { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  details { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px }
+  summary { cursor: pointer }
+  details p { margin-top: 6px }
+  @media (max-width: 800px) {
+    .controls { flex-wrap: wrap; gap: 8px 5% }
+    .actions { width: 100% }
+    .actions button { flex: 1 }
+    .charts { grid-template-columns: 1fr }
+    canvas { height: 210px }
+    #stocks { height: 155px }
   }
-  * {box-sizing:border-box}
-  body {
-    margin:0 auto; width:min(1080px,90%); background:var(--paper); color:var(--ink);
-    font:16px/1.55 Arial,sans-serif; font-variant-numeric:tabular-nums;
-  }
-  header, .row, label, .key, .controls, .actions {display:flex; align-items:center; justify-content:space-between}
-  header {padding:21px 0 15px; border-bottom:1px solid var(--ink)}
-  header nav {display:flex; flex-wrap:wrap; gap:6px 20px; font-size:14px}
-  .brand, .model, .cap {font:600 12px/1.4 Arial,sans-serif; letter-spacing:.12em; text-transform:uppercase}
-  .brand {display:flex; align-items:center; gap:10px}
-  .model, .cap, .note {color:var(--muted)}
-  svg {color:var(--blue)}
-  h1, h2, .story {font:normal 1em/1.14 Georgia,serif; letter-spacing:-.04em; margin:0}
-  h1 {font-size:clamp(43px,5.4vw,76px); margin:32px 0 14px}
-  em, .split {color:var(--blue)}
-  .plain, #strikeLine {color:var(--orange)}
-  #strikeLine:before {content:""; display:inline-block; width:19px; border-top:2px dashed; vertical-align:middle; margin-right:6px}
-  p {margin:0 0 16px}
-  .intro {max-width:745px; font-size:19px; line-height:1.5; margin-bottom:28px}
-  .controls {padding:17px 0 12px; gap:5%; border-block:1px solid var(--line)}
-  .field {flex:1; min-width:0}
-  label {font-weight:bold; font-size:14px}
-  output {color:var(--blue); font-weight:600}
-  input {display:block; width:100%; margin:0; height:27px; cursor:pointer; accent-color:var(--blue)}
-  .actions {gap:8px}
-  button {font:600 14px Arial,sans-serif; color:inherit; background:none; border:1px solid var(--line);
-          border-radius:5px; cursor:pointer; padding:0 14px; min-height:43px}
-  button:hover {border-color:var(--blue); color:var(--blue)}
-  button:focus-visible, input:focus-visible, summary:focus-visible {outline:3px solid var(--orange); outline-offset:3px}
-  #fresh {background:var(--ink); color:var(--paper); border-color:transparent}
-  #fresh:hover {background:var(--blue)}
-  #play {width:86px}
-  .link {font:inherit; color:var(--blue); padding:0; border:none; min-height:0; text-decoration:underline; text-underline-offset:3px}
-  .charts, .explain {display:grid; grid-template-columns: 2fr 3fr; gap:5%}
-  .charts {padding:28px 0 22px}
-  figure {margin:0; min-width:0}
-  .row {font-size:14px; gap:8px; min-height:28px}
-  h3 {font-size:17px; margin:0; letter-spacing:-.02em}
-  canvas {display:block; width:100%; height:248px}
-  .note, .key, figcaption {font-size:14px}
-  .key {flex-wrap:wrap; gap:4px 12px; margin-top:6px}
-  .key span {white-space:nowrap}
-  .key span:before {content:""; display:inline-block; vertical-align:middle; width:19px;
-                   border-top:3px solid; margin-right:6px}
-  .key .control:before {border-top-style:dashed}
-  .key b {margin-left:4px}
-  .story {font-size:clamp(21px,2.15vw,30px); line-height:1.45; letter-spacing:-.025em; margin:0 0 5px}
-  .story b {font-weight:normal; white-space:nowrap}
-  .result {padding:19px 0 22px; border-block:1px solid var(--line)}
-  #bands {margin:0}
-  .explain {padding:44px 0 24px}
-  h2 {font-size:36px; margin:0 0 18px}
-  #parts {height:196px}
-  .limits {border-top:1px solid var(--line); padding:30px 0 18px}
-  .limits p, details p {max-width:740px}
-  details {border-top:1px solid var(--line); padding:18px 0 48px}
-  summary {font-weight:bold; cursor:pointer; margin-bottom:14px}
-  @media(max-width:1100px) {
-    .controls {gap:3%}
-    .key {margin-top:4px}
-    .key b {display:block; margin-left:25px}
-    .charts, .explain {gap:3%}
-    label {font-size:13px}
-  }
-  @media(max-width:790px) {
-    body {width:min(91%,600px)}
-    .model, .brand {font-size:10px; letter-spacing:.08em}
-    header {padding:12px 0; flex-wrap:wrap; row-gap:8px}
-    header nav {order:1; width:100%; justify-content:space-between; column-gap:8px; font-size:13px}
-    .brand {gap:6px}
-    h1 {font-size:clamp(30px,9vw,54px); margin:20px 0 9px}
-    .intro {font-size:16px; line-height:1.45; margin-bottom:16px}
-    .controls {flex-wrap:wrap; gap:8px 5%; padding:10px 0 14px}
-    label {flex-wrap:wrap; column-gap:5px}
-    .actions {width:100%}
-    #fresh {flex:1}
-    #play {width:30%}
-    .row {flex-wrap:wrap}
-    .charts, .explain {grid-template-columns:1fr; gap:18px; padding:18px 0}
-    canvas {height:208px}
-    #stocks {height:150px}
-    .key {font-size:13px; gap:4px}
-    .key span:before {width:15px}
-    .key b {margin-left:0}
-    .story {font-size:21px}
-    .result {padding:14px 0}
-    h2 {font-size:30px}
-    h3 {font-size:16px}
-    .row {font-size:13px}
-    .explain {gap:0; padding:26px 0}
-  }
-  @media(max-width:450px) {
-    label {display:block}
-    output {display:block}
-    .model {letter-spacing:0}
-    .cap {font-size:10px}
+  @media (max-width: 480px) {
+    label, output { display: block }
+    .key { font-size: 12px; gap: 4px }
+    .key span:before { width: 12px; margin-right: 4px }
+    th:first-child { width: 28% }
   }
 </style>
 <header>
-  <span class="brand">
-    <svg width="34" height="23" viewBox="0 0 34 23" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-      <path d="M1 12L7 5L13 10L20 3L26 6L33 1M1 12L7 14L13 9L20 14L26 10L33 12M1 12L7 18L13 14L20 21L26 17L33 22"/>
-    </svg>
-    Monte Carlo pricing
-  </span>
+  <strong>Monte Carlo pricing</strong>
   <nav>
-    <a class="link" href="barrier/index.html">When a hedge changes sign</a>
-    <a class="link" href="surface/index.html">Fit Bitcoin option quotes</a>
+    <span aria-current="page">Asian put</span>
+    <a href="barrier/index.html">Barrier delta</a>
+    <a href="surface/index.html">BTC volatility</a>
   </nav>
-  <span class="model">Black–Scholes</span>
+  <a class="repo" href="https://github.com/Kxnar/monte-carlo-pricing">GitHub repository</a>
 </header>
 <main>
-  <h1>Same paths, <em>less noise.</em></h1>
-  <p class="intro">An Asian put pays the difference if the average stock price falls below the strike.
-    Watch three estimates of its price on the same random paths.</p>
+  <h1>Asian put pricing</h1>
+  <p>Black–Scholes · Spot 100 · Zero rates and dividends · 12 equally spaced fixings</p>
   <noscript>Enable JavaScript to run this simulation offline.</noscript>
   <div class="controls">
     <div class="field">
@@ -144,71 +68,64 @@
       <label for="years">Maturity <output id="yearsValue" for="years"></output></label>
       <input id="years" type="range" min="0.5" max="4" step="0.5" value="1">
     </div>
-    <div class="actions">
-      <button id="fresh">New random paths</button>
+    <div class="row actions">
+      <button id="fresh">New paths</button>
       <button id="play">Pause</button>
     </div>
   </div>
-  <section id="experiment" aria-label="Simulation">
+  <section aria-label="Simulation">
     <div class="charts">
       <figure>
-        <div class="row"><h3>Stock paths</h3><span class="note" id="strikeLine"></span></div>
+        <div class="row"><h2>Stock paths</h2><span class="note" id="strikeLine"></span></div>
         <canvas id="stocks" role="img" aria-label="Sample stock paths starting at 100. Dashed line marks the strike."></canvas>
         <figcaption class="note" id="schedule"></figcaption>
       </figure>
       <figure>
-        <div class="row"><h3>Running price</h3><span>Reference <b id="ref"></b></span>
+        <div class="row"><h2>Convergence</h2><span>Reference <b class="number" id="ref"></b></span>
           <button class="link" id="zoom" aria-pressed="false">Linear scale</button></div>
         <canvas id="race" role="img" aria-label="Running price estimates and sampling error bands against the reference. Values below."></canvas>
         <figcaption class="key">
-          <span class="plain">Plain <b id="p0"></b></span>
-          <span class="control">Geometric control <b id="p1"></b></span>
-          <span class="split">Split <b id="p2"></b></span>
+          <span class="plain">Plain MC</span>
+          <span class="control">Geometric control</span>
+          <span class="split">Split</span>
         </figcaption>
       </figure>
     </div>
-    <div class="result">
-      <p class="story" id="story">After <span id="completed"></span> paths, <b class="plain">plain is <span id="plainGap"></span></b>
-        from the reference and <b class="split">the split is <span id="splitGap"></span></b> away.</p>
-      <p class="note" id="bands"></p>
-      <span id="status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
+    <div class="notes">
+      <section>
+        <div class="row"><h2>Estimates</h2><span><b id="completed"></b> paths</span></div>
+        <table>
+          <thead><tr><th>Estimator</th><th>Price</th><th>Abs. error</th><th>SE</th></tr></thead>
+          <tbody>
+            <tr><td class="plain">Plain MC</td><td id="p0"></td><td id="gap0"></td><td id="se0"></td></tr>
+            <tr><td>Geometric control</td><td id="p1"></td><td id="gap1"></td><td id="se1"></td></tr>
+            <tr><td class="split">Split</td><td id="p2"></td><td id="gap2"></td><td id="se2"></td></tr>
+          </tbody>
+        </table>
+        <p id="bands"></p>
+        <span id="status" role="status"></span>
+        <p>Presets (K = 100) &nbsp; <button class="link" id="reset">20% · 1y</button> &nbsp; <button class="link" id="stress">150% · 4y</button></p>
+      </section>
+      <figure>
+        <h2>Reference price decomposition</h2>
+        <canvas id="parts" role="img" aria-label="Reference price split into the analytic term and the correction."></canvas>
+        <figcaption id="breakdown"></figcaption>
+      </figure>
     </div>
-  </section>
-  <section class="explain">
-    <div>
-      <h2>What’s left to simulate?</h2>
-      <p>Plain Monte Carlo averages the payout on every path. The textbook method uses a related option we can price exactly. Its payout depends on the geometric average, the twelfth root of the product of the twelve prices.</p>
-      <p>The geometric average never exceeds the ordinary average. So we can price one part exactly and simulate a correction only when the strike falls between the two averages.</p>
-    </div>
-    <figure>
-      <canvas id="parts" role="img" aria-label="Breakdown of the reference price into the known part and the remaining correction."></canvas>
-      <figcaption id="breakdown"></figcaption>
-    </figure>
-  </section>
-  <section class="limits">
-    <h2>When does the split lose its edge?</h2>
-    <p>As volatility rises, the averages can move further apart. The correction gets larger and more variable.
-      <button class="link" id="stress">Try 150% volatility over four years</button> or
-      <button class="link" id="reset">return to the starting contract</button>.</p>
-    <p id="comparison"></p>
   </section>
   <details>
-    <summary>How the prices and bands are calculated</summary>
-    <p>Black–Scholes with spot 100, zero interest and dividends, and twelve equally spaced observations excluding today.
-      Changing the contract reuses the shocks. New random paths changes the seed. Replay keeps it.</p>
-    <p>For strike K, arithmetic average A and geometric average G, the plain payout is max(K − A, 0).
-      The geometric control subtracts β times the difference between max(K − G, 0) and its exact mean.
-      We fit β on <span id="pilot"></span> separate pilot paths, excluded from the plotted counts.</p>
-    <p>The split starts with a quantity whose mean we know exactly. It equals K − A if G &lt; K and zero otherwise.
-      This term goes negative when G &lt; K &lt; A. Adding back A − K on those paths restores the zero payout.
-      This is the unsmoothed split. No coefficient is fitted.</p>
-    <p>Each horizontal tick on the running price plot represents four times as many paths as the previous tick. The default price axis uses an inverse hyperbolic sine centred on the reference to make small differences visible. Switch to a linear scale to compare distances directly.</p>
-    <p>The reference uses numerical integration of the distribution of the sum of prices, independent of the simulation.
-      The bands use the sample standard deviation divided by the square root of the path count.
-      They describe sampling uncertainty at each count. They can be much too narrow when few paths contribute.</p>
+    <summary>Estimator details</summary>
+    <p>For arithmetic average A and geometric average G, the split prices (K − A) 1{G &lt; K} analytically
+      and estimates (A − K) 1{G &lt; K &lt; A} on the same paths as plain MC and the geometric control.</p>
+    <p>The control uses a geometric put with β fitted on <span id="pilot"></span> independent pilot paths.
+      The reference uses Carverhill–Clewlow recursion.</p>
     <p id="run"></p>
   </details>
 </main>
+<footer>
+  <a href="https://github.com/Kxnar/monte-carlo-pricing/blob/main/docs/SPLIT_ESTIMATOR.md">Split estimator</a> ·
+  <a href="https://github.com/Kxnar/monte-carlo-pricing/blob/main/docs/REFERENCE_PRICES.md">Reference prices</a>
+</footer>
 <script id="pricing">
 // Twelve equally spaced observations, spot 100, no interest or dividends.
 const dates = 12, spot = 100;
@@ -354,7 +271,7 @@ function write(id, value) {
 }
 const format = n => n.toLocaleString('en-US');
 const price = x => x !== 0 && Math.abs(x) < 0.00005 ? x.toExponential(2) : x.toFixed(5);
-const gap = x => x === 0 ? '0' : Math.abs(x).toPrecision(3);
+const gap = x => x === 0 ? '0' : Math.abs(x) < 1e-4 ? Math.abs(x).toExponential(2) : Math.abs(x).toPrecision(3);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const theme = matchMedia('(prefers-color-scheme: dark)');
 const total = 8192, start = 32, duration = 12000;
@@ -382,7 +299,7 @@ function plot(id) {
     else ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  function label(value, x, y, align='center', ink='muted', bold=false) {
+  function label(value, x, y, align='center', ink='soft', bold=false) {
     ctx.fillStyle = colour(ink);
     ctx.font = bold ? 'bold 14px Arial' : '12px Arial';
     ctx.textAlign = align;
@@ -412,15 +329,15 @@ function drawStocks() {
   const trace = p => p.map((s,i) => [x(i),y(s)]);
   for (const p of paths.slice(1,count)) line(trace(p),'path',1.25,[],0.27);
   line(trace(paths[0]),'blue',2.3);
-  line([[x(0),y(model.strike)],[x(dates),y(model.strike)]],'orange',1.7,[5,4]);
+  line([[x(0),y(model.strike)],[x(dates),y(model.strike)]],'rust',1.7,[5,4]);
   for (const i of [0,3,6,9,12]) label(i || 'Now',x(i),h-11);
-  write('schedule',count+' sample paths · 12 observations'+(logarithmic ? ' · log scale' : ''));
+  write('schedule',count+' paths shown'+(logarithmic ? ' · log scale' : ''));
 }
 
 function drawRace() {
   const {w,h,line,label} = plot('race');
   const methods = [0,1,2];
-  const colours = ['orange','ink','blue'];
+  const colours = ['rust','ink','blue'];
   const x = n => 66 + (w-84)*Math.log(n/start)/Math.log(total/start);
   let span = 0;
   for (const p of historyPoints) {
@@ -440,7 +357,7 @@ function drawRace() {
     const tick = Math.abs(value) < 0.001 && value !== 0 ? value.toExponential(2)
       : value.toFixed(i ? Math.max(1,Math.min(5,2-Math.floor(Math.log10(Math.abs(value-target))))) : 5);
     line([[x(start),y(value)],[x(total),y(value)]],i ? 'grid':'ink',1,i ? []:[2,3]);
-    label(tick,59,y(value),'right',i ? 'muted':'ink');
+    label(tick,59,y(value),'right',i ? 'soft':'ink');
   }
   for (const n of [32,128,512,2048,8192]) label(format(n),x(n),h-11);
   function series(i, sign) {
@@ -465,44 +382,40 @@ function drawParts() {
   function bar(left,right,top,ink) {
     line([[left,top],[right,top],[right,top+26],[left,top+26]],ink,1,[],1,true);
   }
-  label('Known part',0,16,'left','blue',true);
+  label('Analytic term',0,16,'left','blue',true);
   label(price(model.known),0,36,'left','blue');
-  label('Correction',w,16,'right','orange',true);
-  label(price(correction),w,36,'right','orange');
+  label('Correction',w,16,'right','rust',true);
+  label(price(correction),w,36,'right','rust');
   bar(0,split,54,'blue');
-  bar(split,w,54,'orange');
+  bar(split,w,54,'rust');
   // Enlarge the rightmost portion without inflating its share in the full bar.
   const unit = 10**Math.floor(Math.log10(4*fraction));
   const width = Math.min(1,Math.ceil(4*fraction/unit)*unit);
   const left = w*(1-width);
   line([[left,81],[0,136],[w,136],[w,81]],'path',1,[],0.10,true);
-  line([[left,81],[0,136]],'muted',1,[3,3]);
-  line([[w-1,81],[w-1,136]],'muted',1,[3,3]);
+  line([[left,81],[0,136]],'soft',1,[3,3]);
+  line([[w-1,81],[w-1,136]],'soft',1,[3,3]);
   const edge = w*(1-fraction/width);
   bar(0,edge,136,'blue');
-  bar(edge,w,136,'orange');
-  label(width < 1 ? 'Last '+Number((100*width).toPrecision(3))+'% of the reference price, enlarged' : 'Full reference price',w/2,182);
+  bar(edge,w,136,'rust');
+  label(width < 1 ? 'Last '+Number((100*width).toPrecision(3))+'% of price' : 'Full reference price',w/2,182);
 }
 
 function render() {
   drawStocks();
   drawRace();
   const {n, hits, means, se} = point;
-  means.forEach((m,i) => write('p'+i,price(m)));
+  means.forEach((m,i) => {
+    write('p'+i,price(m));
+    write('gap'+i,gap(m-target));
+    write('se'+i,gap(se[i]));
+  });
   write('completed',format(n));
-  write('plainGap',gap(means[0]-target));
-  write('splitGap',gap(means[2]-target));
-  write('bands',(linear ? 'Linear price scale. ' : 'Price scale magnified near the reference. ')+
-    'Path counts quadruple at each tick. Bands show ±1.96 standard errors.'+
-    (hits < 10 ? ' Too few corrections to trust the split band.' : ''));
-  write('breakdown','The correction accounts for '+(100*(target-model.known)/target).toPrecision(3)+
-    '% of the reference price. On '+format(hits)+' of these '+format(n)+' paths, the strike fell between the averages.');
-  write('comparison','Estimated sampling errors on this run are '+gap(se[0])+' for plain Monte Carlo, '+
-    gap(se[1])+' for the geometric control and '+gap(se[2])+' for the split. '+
-    (hits < 10 ? 'A small or zero sample error can just mean the simulation missed rare payouts.'
-      : se[2] > se[1] ? 'The geometric control has the smaller error estimate here.'
-      : 'The split has the smaller error estimate of the two controls here.'));
-  if (!playing) write('status',$('story').textContent);
+  write('bands',(linear ? 'Linear price axis' : 'Asinh price axis centred on reference')+' · Bands ±1.96 SE'+
+    (hits < 10 ? '. Fewer than 10 corrections. Split SE unreliable.' : ''));
+  write('breakdown',format(hits)+(hits === 1 ? ' correction in ' : ' corrections in ')+format(n)+' paths · '+
+    (100*(target-model.known)/target).toPrecision(3)+'% of reference');
+  if (!playing) write('status',format(n)+' paths. Plain MC '+price(means[0])+', geometric control '+price(means[1])+', split '+price(means[2]));
   write('play',playing ? 'Pause' : n === total ? 'Replay' : 'Resume');
 }
 
@@ -591,7 +504,6 @@ function preset(vol,years) {
   $('vol').value = vol;
   $('years').value = years;
   restart();
-  $('experiment').scrollIntoView({block:'center'});
 }
 $('stress').onclick = () => preset(150,4);
 $('reset').onclick = () => preset(20,1);

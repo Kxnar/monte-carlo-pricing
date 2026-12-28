@@ -3,12 +3,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Bitcoin option smiles · Monte Carlo pricing</title>
+<link rel="stylesheet" href="../common.css">
+<title>BTC implied volatility surface · Monte Carlo pricing</title>
 <link rel="stylesheet" href="surface.css">
-<header><a href="../index.html">← MONTE CARLO PRICING</a><span>BTC / USDT · 2023</span></header>
+<header>
+  <strong>Monte Carlo pricing</strong>
+  <nav>
+    <a href="../index.html">Asian put</a>
+    <a href="../barrier/index.html">Barrier delta</a>
+    <span aria-current="page">BTC volatility</span>
+  </nav>
+  <a class="repo" href="https://github.com/Kxnar/monte-carlo-pricing">GitHub repository</a>
+</header>
 <main>
-<h1>Bitcoin option smiles</h1>
-<p class="lead">I hid every fourth strike before fitting each surface. How close did each fit get to the missing quotes?</p>
+<h1>BTC implied volatility surface</h1>
+<p>BTC/USDT · Binance, 2023 · Every fourth strike held out per expiry</p>
 <div class="controls row">
   <div class="row dates">
     <button id="prev" aria-label="Previous date">‹</button>
@@ -22,38 +31,40 @@
 </div>
 <figure>
   <div class="row key"><div><b>Implied volatility</b> <span id="low"></span><i></i><span id="high"></span></div>
-  <button id="reset">Reset view</button></div>
+  <button id="reset" class="link">Reset view</button></div>
   <canvas id="mesh" tabindex="0" aria-label="Model volatility surface. Drag or press the arrow keys to turn it. Home resets the view."></canvas>
-  <figcaption class="row"><span>Drag or use arrow keys to rotate. The white line marks the smile below.</span><span id="summary" aria-live="polite"></span></figcaption>
+  <figcaption class="row"><span>Selected expiry in white · Drag or use arrow keys to rotate</span><span id="summary" aria-live="polite"></span></figcaption>
 </figure>
 <section class="slice">
-  <div class="row"><h2>One expiry</h2><label for="expiry">Days to expiry <output id="days" for="expiry"></output></label></div>
+  <div class="row"><h2>Volatility smile</h2><label for="expiry">Days to expiry <output id="days" for="expiry"></output></label></div>
   <input id="expiry" type="range" min="0" max="24" value="5" step="1">
-  <div class="row legend"><span>Fitted IV at <b id="strike"></b></span><span id="detail" aria-live="polite"></span></div>
+  <div class="row legend"><b id="strike"></b><span id="detail" aria-live="polite"></span></div>
   <canvas id="smile" tabindex="0" aria-label="Implied volatilities at the selected expiry. Point or use left and right to compare the three models."></canvas>
-  <p>Both charts show model values. Zero on the horizontal axis means the strike equals the forward. The surface spaces expiries by square root of time. Its colour scale adjusts to each fit.</p>
-</section>
-<section class="outcome">
-  <h2>Seven mornings out of ten</h2>
-  <p>SVI met both targets on seven mornings. I wanted eight. Bates had the lowest overall error at 2.71 volatility points, but only 77 of its 169 prices landed inside the spread. The best overnight record was one pass in five.</p>
 </section>
 <div class="notes">
   <section>
-    <h2>How close was each fit?</h2><p id="count"></p>
-    <table><thead><tr><th>Model</th><th>RMSE</th><th>Inside</th><th>Prior fit</th></tr></thead><tbody id="scores"></tbody></table>
-    <p>Errors are in volatility points. I wanted at most 3 points and at least half inside the spread on 8 or more withheld strikes. On the second day of each pair I also kept yesterday’s fit and updated the forwards.</p>
+    <h2>Held-out strikes</h2>
+    <p id="count"></p>
+    <table><thead><tr><th>Model</th><th>IV RMSE</th><th>In spread</th><th>Prior RMSE</th></tr></thead><tbody id="scores"></tbody></table>
+    <p>RMSE in vol points. Prior day’s fit uses updated forwards.</p>
     <p id="warning"></p>
   </section>
   <section>
-    <h2>What changed for an Asian put?</h2>
-    <p>Spot and strike are 100 USDT. The put pays the shortfall if the average of four weekly prices falls below 100. I set rates and carry to zero.</p>
-    <table><thead><tr><th>Model</th><th>Price</th><th>vs flat</th><th>MC error</th></tr></thead><tbody id="prices"></tbody></table>
-    <p>MC error is one sampling standard error. I used Bates to add jumps to Heston. SVI fits each smile without specifying how prices move between fixings. I had no Asian quotes to check which price was closer.</p>
+    <h2>Asian put prices</h2>
+    <p>Spot and strike 100 USDT · Four weekly fixings · Zero rates and carry</p>
+    <table><thead><tr><th>Model</th><th>Price</th><th>vs flat</th><th>MC SE</th></tr></thead><tbody id="prices"></tbody></table>
+    <p>Model comparison only. No Asian quotes available for validation.</p>
   </section>
 </div>
+<section class="results">
+  <h2>Ten-date results</h2>
+  <p>Bates had the lowest pooled RMSE (2.71 vol points) with 77 of 169 prices inside the spread.
+    SVI passed on 7 of 10 dates against a target of 8. The best overnight result was 1 pass in 5.</p>
+  <p>Daily thresholds · At least 8 test strikes, RMSE ≤ 3 vol points and at least 50% inside the spread.</p>
+</section>
 </main>
 <footer>
-  <a href="https://github.com/Kxnar/monte-carlo-pricing/blob/main/results/btc-surface-v2/FINDINGS.md">All ten dates and checks</a> ·
+  <a href="https://github.com/Kxnar/monte-carlo-pricing/blob/main/results/btc-surface-v2/FINDINGS.md">Full results</a> ·
   <a href="v1.html">August pilot</a> ·
   Derived from <a href="https://data.binance.vision/">Binance Vision</a> hourly summaries, filtered and fitted ·
   <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>

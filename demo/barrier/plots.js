@@ -6,9 +6,11 @@ const budget = el("budget"), method = el("method"), schedule = el("schedule");
 const number = x => x.toLocaleString("en-US");
 const signed = (x,n=5) => (x<0?"−":"+")+Math.abs(x).toFixed(n);
 const exact = experiment.independent.score;
-const rust = "#af3712", blue = "#075b9e", soft = "#506069";
+const style = getComputedStyle(document.body);
 
 function drawTrace() {
+  const rust = style.getPropertyValue("--rust"), blue = style.getPropertyValue("--blue");
+  const soft = style.getPropertyValue("--soft"), grid = style.getPropertyValue("--grid");
   const canvas = el("trace");
   const w = canvas.clientWidth, h = canvas.clientHeight;
   canvas.width = w*devicePixelRatio;
@@ -27,7 +29,7 @@ function drawTrace() {
   c.textAlign = "right";
   for (const tick of [0,-.05,-.10,-.15,-.20,-.25]) {
     c.fillText(tick.toFixed(2),39,y(tick)+4);
-    line([45,y(tick)],[w-8,y(tick)],tick===0?"#92a3a9":"#d5dcda");
+    line([45,y(tick)],[w-8,y(tick)],tick===0?"#92a3a9":grid);
   }
   line([45,y(exact)],[w-8,y(exact)],blue,2);
   c.fillStyle = blue;
@@ -55,7 +57,7 @@ function updateTrace() {
   el("paths").textContent = number(n);
   budget.setAttribute("aria-valuetext", number(n)+" paths");
   el("add").textContent = +budget.value===trace.length-1?"Restart":"4× paths";
-  el("estimate").textContent = `Delta ${signed(v)} · Sampling interval [${signed(v-1.96*se)}, ${signed(v+1.96*se)}]. The estimate is ${number(Math.round((exact-v)/se))} standard errors below the exact delta.`;
+  el("estimate").textContent = `Δ ${signed(v)} · Interval [${signed(v-1.96*se)}, ${signed(v+1.96*se)}] · ${number(Math.round((exact-v)/se))} SE below exact`;
   el("size").textContent = number(n)+" samples";
   el("results").replaceChildren();
   estimates.forEach(([value,error],i)=>{
@@ -83,7 +85,7 @@ function inspect(i,focus=false) {
   if (focus) buttons[i].focus();
   const row = rows.filter(r=>r.count===+schedule.value)[i];
   const [wrong,zero,confident,rmse] = row.scores[method.selectedIndex];
-  el("cell").textContent = `Barrier ${row.barrier} · ${row.vol}% volatility · Reference ${signed(row.delta)}. ${wrong} of ${repeats} signs wrong. ${confident} intervals entirely on the wrong side of zero. RMSE ${rmse.toFixed(5)}.`;
+  el("cell").textContent = `Barrier ${row.barrier} · Volatility ${row.vol}% · Reference Δ ${signed(row.delta)} · RMSE ${rmse.toFixed(5)} · ${wrong}/${repeats} wrong signs · ${confident} intervals wholly on the wrong side of zero`;
 }
 
 function heatmap() {
@@ -124,6 +126,7 @@ el("add").onclick = ()=>{
   budget.value = (+budget.value+1)%trace.length;
   updateTrace();
 };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",drawTrace);
 window.onresize = drawTrace;
 updateTrace();
 heatmap();
