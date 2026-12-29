@@ -1,3 +1,4 @@
+#include "barrier_gamma.hpp"
 #include "engine.hpp"
 #include "heston_known.hpp"
 #include "parallel.hpp"
@@ -243,8 +244,9 @@ std::vector<int> parallel_tasks(int tasks, int threads, int failing, int allowed
 
 PYBIND11_MODULE(_native, m) {
     using py::arg;
-    m.doc() = "Optional C++17 kernel for arithmetic Asian puts. Use it through mcpricing.native.";
+    m.doc() = "Optional C++17 kernels for arithmetic Asian puts and barrier gamma.";
     m.def("backend_info", &backend_info);
+    m.def("barrier_gamma", &barrier::estimate, py::call_guard<py::gil_scoped_release>());
     m.def("price_asian", &price_asian, "(mean, standard error, independent observations)",
           arg("spot"), arg("rate"), arg("dividend"), arg("volatility"), arg("strike"), arg("maturity"),
           arg("fixing_times"), arg("n_paths"), arg("seed"), arg("method") = "iid", arg("coefficient") = 0.0,

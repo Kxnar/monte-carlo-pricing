@@ -99,3 +99,36 @@ to learn its sign. Extra density work can cost more than the variance saved.
   5100000. These intervals address run noise, conditional on calibration
   and this machine, without adjustment for secondary comparisons. They
   cannot measure generalization to real contracts or other hardware.
+
+## Calling the native estimator
+
+Build the optional C++17 extension as in the project README.
+
+```python
+from mcpricing.barrier import DownAndOutPut
+from mcpricing.cycle_gamma import estimate_spot_gamma
+from mcpricing.gbm import GBM
+
+model = GBM(100., .03, .01, .25)
+put = DownAndOutPut(110., 90., tuple(i / 252 for i in range(1, 253)), 1.)
+for method in ("integrated", "cycles", "survival"):
+    print(estimate_spot_gamma(model, put, n_paths=10000, seed=42, method=method))
+```
+
+The scalar double-precision kernels target ordinary scales. They require
+1e−5 ≤ s ≤ 1, |μ|√m/s ≤ 6, log(K/B) ≥ 0.02s and representable positive
+discounted K/S². This avoids tiny step sizes, very improbable selected
+signs and near-coincident barrier and strike in the survival integral.
+Endpoint subtraction can still lose relative accuracy for tiny realized
+payoff bands. Survival multiplies weights directly, skips conditioning
+below −9 standard deviations and returns zero for a terminal band wholly
+below −40. Extremely small weights and density terms can underflow.
+There is no claim of exact floating-point unbiasedness.
+
+Each path starts a separate Philox4x32-10 counter with the path number in
+the low half and block number in the high half, keyed by the 64-bit seed.
+A uniform uses the midpoints of 2⁵² equal bins. Each bounded integer uses
+a 32-bit multiply and rejection, including the singleton choice. Counts
+refer to words consumed, excluding unused words in the final block of
+each path. A single monitoring date uses the analytic answer, with zero
+draws and zero independent samples.
