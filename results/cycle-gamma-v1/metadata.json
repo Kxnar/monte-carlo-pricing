@@ -1,0 +1,69 @@
+{
+  "machine": {
+    "cpu": 5,
+    "siblings": "4-5",
+    "governor": "performance",
+    "processor": "AMD Ryzen 7 5700U with Radeon Graphics",
+    "system": "Linux-7.3.11-arch1-2-x86_64-with-glibc2.44",
+    "compiler": "GCC 16.2.1 20260810"
+  },
+  "python": "3.13.13",
+  "numpy": "2.5.5",
+  "start_utc": "2026-12-29T23:00:36.974639+00:00",
+  "end_utc": "2026-12-29T23:06:12.494936+00:00",
+  "target_ns": 40000000,
+  "repeats": 60,
+  "methods": [
+    "integrated",
+    "cycles",
+    "survival"
+  ],
+  "pilots": 5,
+  "omp_threads": 1,
+  "openblas_threads": 1,
+  "rng": "Philox4x32-10, 52-bit midpoints, AS 241",
+  "seed": "base + 1000*case + 100*method_index + rep",
+  "setup_base": 2100000,
+  "evaluation_base": 3100000,
+  "order_pcg64": 4100000,
+  "bootstrap_pcg64": 5100000,
+  "pilot_failures": 0,
+  "evaluation_failures": 0,
+  "backward_points_per_sd_and_bump": [
+    [
+      64,
+      0.04
+    ],
+    [
+      128,
+      0.02
+    ]
+  ],
+  "sha256": {
+    "results/first-shock-v1/cases.csv": "fbf89c4f2709e0eb340460e231682539f380f968045fe657fc0c5b24bee4c2b0",
+    "docs/CYCLE_GAMMA.md": "40c0f8aa3fdd9dfda61c9b0f1314d15e57f55dd6d2e78005f643638d610dfd89",
+    "benchmarks/cycle_gamma.py": "d2efb5b98feca7c063e0f0323b2e9cd8e80359e0e96d8871382beecf0f83213b",
+    "benchmarks/cycle_report.py": "94ea0fb3b80e3fc7c0ef7e83540da22ab58bb82d06d272000fe7a9d4a67821f2",
+    "benchmarks/first_shock.py": "426046634cea8c76156599f058affa7cf132451480b9296c5beb02c05f39ea86",
+    "benchmarks/barrier_backward.py": "b4ee5d6086b0d7766ca40c732825ce52025cac0a30ccaa055b2bb0f2a1e3585a",
+    "setup.py": "3d54118e98ec1b82a0c57e042939514615b1fdaa103b49bc36b296bc8b144618",
+    "native/bindings.cpp": "e523230042a3b51ad008e518562728434471dbe96a1fe9b0c00ff1837e6360aa",
+    "native/barrier_gamma.hpp": "ed130952a1e83921fc8f1c54180c0196ca57ff59003a8c2bacb0d17cbb1c1ce4",
+    "native/inv_norm.hpp": "9ea1dcdb29f9ab5204fe3d733ddc93938527ec2ad2ead344d6d45555b1e6d06d",
+    "native/philox.hpp": "c6292fb313636133d31b2892af16c33563926aa1de041a3160307b3bca0ceca5",
+    "mcpricing/native.py": "1d0b4e102ee14aa255bdc7b5db3e3ea3c34eacc1857cc2d7e82a858338f0c6a4",
+    "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
+    "mcpricing/cycle_gamma.py": "478076a7bf0783f6f355b8882f592f6d6ece0bb5ee0a764da5751e191e18f3e1",
+    "mcpricing/barrier.py": "72a2131336ce2202312aa74554cbbea56dfeba82205d2c832988d5aec910c39c",
+    "mcpricing/barrier_gamma.py": "1a5df93aec869eac905ab7c42fb5b10a3894b6ac66e4ea75a5809a415662010d",
+    "mcpricing/quadrature.py": "bcfed07a373d2075166a9d2dc6bbb7ecd55775903ee7f3dcd2a737e6e6350ec9"
+  },
+  "binary_sha256": "42f21fa322d4101fb481b4765896d33e71ad436489832eb56010befe975bee1f",
+  "data_sha256": {
+    "cases.csv": "bde6f0834fed81051d736b897047b603473d2b22adc14a4628ed232b0dbb836c",
+    "comparisons.csv": "02bc55320c7415918ba7e59c3d4d587aa27301584d9e67d3194952d297a78626",
+    "pilots.csv.gz": "553e1bbbb9996931d3112ef0a1db31af7cd849538679b3c841ce3197107a258e",
+    "runs.csv.gz": "a0d8c0f6183c579a440ba90ec534b18b61cfbc5c52416a0f6d7db357df47f112",
+    "summary.csv": "27ecf81b14dd17efde0adc9d141f077da77ce34d07810b0f97380e7899fa5def"
+  }
+}
