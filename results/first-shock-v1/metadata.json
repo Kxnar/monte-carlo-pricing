@@ -1,0 +1,42 @@
+{
+  "python": "3.13.13",
+  "numpy": "2.5.5",
+  "spot": 100.0,
+  "rate": 0.03,
+  "dividend": 0.01,
+  "maturity": 1.0,
+  "strike": 110.0,
+  "dates": "j / dates for j = 1,...,dates",
+  "paths": 4096,
+  "repeats": 32,
+  "generator": "PCG64",
+  "paired_seed": "730000 + 64*case + rep",
+  "cycle_seed": "830000 + 64*case + rep",
+  "cycle_block_size": 4096,
+  "backward_points_per_sd_and_bump": [
+    [
+      64,
+      0.04
+    ],
+    [
+      128,
+      0.02
+    ]
+  ],
+  "bootstrap_seed": 930000,
+  "sha256": {
+    "docs/FIRST_SHOCK.md": "4b3f4ae995442d7e9e521080ee787687e1b6ea7d938f2883e754b70876cd3cab",
+    "docs/BARRIER_CYCLES.md": "e03589cc50ddda4877c256f1af3450612393ced92db97ba4ef5c3df70142949a",
+    "mcpricing/barrier.py": "72a2131336ce2202312aa74554cbbea56dfeba82205d2c832988d5aec910c39c",
+    "mcpricing/barrier_gamma.py": "1a5df93aec869eac905ab7c42fb5b10a3894b6ac66e4ea75a5809a415662010d",
+    "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
+    "mcpricing/quadrature.py": "bcfed07a373d2075166a9d2dc6bbb7ecd55775903ee7f3dcd2a737e6e6350ec9",
+    "benchmarks/barrier_backward.py": "b4ee5d6086b0d7766ca40c732825ce52025cac0a30ccaa055b2bb0f2a1e3585a",
+    "benchmarks/first_shock.py": "426046634cea8c76156599f058affa7cf132451480b9296c5beb02c05f39ea86"
+  },
+  "data_sha256": {
+    "cases.csv": "fbf89c4f2709e0eb340460e231682539f380f968045fe657fc0c5b24bee4c2b0",
+    "runs.csv.gz": "24796f4ad1dffbff7cc8f37d6cc16788b90eaae17f61c8f8dafb683b86f641d5",
+    "summary.csv": "2de685087dbb9a89234c7c99f6f1573b1e8be09ae63847b08869d60787fb5a3a"
+  }
+}
