@@ -42,6 +42,6 @@ python -I -m unittest discover -s tests -v
 python -I demo/test_pricing.py
 ```
 
-[Methods and results](docs/SPLIT_ESTIMATOR.md#reading-the-demo) · [Earlier European put study](results/reconstruction-v3/REPORT.md) · [Reproduce the studies](results/REPRODUCE.md) · [Barrier delta](results/barrier-sign-v1/FINDINGS.md) · [Barrier gamma](results/first-shock-v1/FINDINGS.md) · [Gamma at equal cost](results/cycle-gamma-v1/FINDINGS.md) · [Reference prices](docs/REFERENCE_PRICES.md) · [Contributing](CONTRIBUTING.md)
+[Methods and results](docs/SPLIT_ESTIMATOR.md#reading-the-demo) · [Earlier European put study](results/reconstruction-v3/REPORT.md) · [Reproduce the studies](results/REPRODUCE.md) · [Barrier delta](results/barrier-sign-v1/FINDINGS.md) · [Barrier gamma](results/first-shock-v1/FINDINGS.md) · [Gamma at equal cost](results/cycle-gamma-v1/FINDINGS.md) · [Daily gamma validation](results/daily-gamma-v1/FINDINGS.md) · [Reference prices](docs/REFERENCE_PRICES.md) · [Contributing](CONTRIBUTING.md)
 
 The models are synthetic. This rebuild of a student project was written with AI assistance.
