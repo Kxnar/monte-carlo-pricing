@@ -4,6 +4,7 @@ Plain Monte Carlo, a geometric control variate and a split estimator for arithme
 
 [Asian put pricing](https://kxnar.github.io/monte-carlo-pricing/demo/) ·
 [Barrier delta](https://kxnar.github.io/monte-carlo-pricing/demo/barrier/) ·
+[Barrier gamma](https://kxnar.github.io/monte-carlo-pricing/demo/barrier/gamma.html) ·
 [BTC implied volatility](https://kxnar.github.io/monte-carlo-pricing/demo/surface/)
 
 Open [`demo/index.html`](demo/index.html) to run the demos offline.
@@ -41,6 +42,6 @@ python -I -m unittest discover -s tests -v
 python -I demo/test_pricing.py
 ```
 
-[Methods and results](docs/SPLIT_ESTIMATOR.md#reading-the-demo) · [Earlier European put study](results/reconstruction-v3/REPORT.md) · [Reproduce the studies](results/REPRODUCE.md) · [Barrier option Greeks](results/barrier-sign-v1/FINDINGS.md) · [Reference prices](docs/REFERENCE_PRICES.md) · [Contributing](CONTRIBUTING.md)
+[Methods and results](docs/SPLIT_ESTIMATOR.md#reading-the-demo) · [Earlier European put study](results/reconstruction-v3/REPORT.md) · [Reproduce the studies](results/REPRODUCE.md) · [Barrier delta](results/barrier-sign-v1/FINDINGS.md) · [Barrier gamma](results/first-shock-v1/FINDINGS.md) · [Reference prices](docs/REFERENCE_PRICES.md) · [Contributing](CONTRIBUTING.md)
 
 The models are synthetic. This rebuild of a student project was written with AI assistance.
