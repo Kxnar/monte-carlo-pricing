@@ -1,0 +1,24 @@
+{
+  "python": "3.13.13",
+  "numpy": "2.5.5",
+  "paths": 4096,
+  "repeats": 32,
+  "generator": "PCG64",
+  "seed": "1030000 + 64*case + rep",
+  "grid": "../first-shock-v1/cases.csv",
+  "sha256": {
+    "benchmarks/barrier_survival.py": "994c9717400f650b403e2673d2d4659d0cfba70fd22596885129fb479616e7ed",
+    "benchmarks/first_shock.py": "426046634cea8c76156599f058affa7cf132451480b9296c5beb02c05f39ea86",
+    "mcpricing/barrier.py": "72a2131336ce2202312aa74554cbbea56dfeba82205d2c832988d5aec910c39c",
+    "mcpricing/qmc.py": "21c7c6850149f1335052ae12e433dc0f87c638f9245e7f9e8d66eb5adceb8fc6",
+    "mcpricing/gbm.py": "5fd612420a96ad8e9d8e15a0d90c37ec7603f98410c399711a0e7bb282d4c694",
+    "docs/BARRIER_SURVIVAL.md": "362eb30f6693ae3e9a04c411fd007b3e01d38dad9ed1c63bb541fc013277b764",
+    "results/first-shock-v1/metadata.json": "bac6a82270be76307f2e3beccad3c871081107953289a952aef89141a570d68c",
+    "results/first-shock-v1/cases.csv": "fbf89c4f2709e0eb340460e231682539f380f968045fe657fc0c5b24bee4c2b0",
+    "results/first-shock-v1/runs.csv.gz": "24796f4ad1dffbff7cc8f37d6cc16788b90eaae17f61c8f8dafb683b86f641d5"
+  },
+  "data_sha256": {
+    "runs.csv.gz": "35af0be6a8dca401693964733e0d5f39f46681a252a10d051cb7ce25cd2483be",
+    "summary.csv": "c3ae78c764e070b46f548499af4e6bfbfed8e61d529bc64016dc1976b6802da3"
+  }
+}
