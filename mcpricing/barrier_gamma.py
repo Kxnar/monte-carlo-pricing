@@ -33,6 +33,7 @@ class BarrierGammaEstimate:
     gamma_se: float
     independent_samples: int
     normal_draws: int
+    integer_choices: int = 0
 
 
 def _log_ratio(a, b):
@@ -51,12 +52,33 @@ def _endpoints(model, contract, tail):
     for i in range(1, len(dt)):
         last += mu[i] + sd[i] * tail[:, i - 1]
         np.minimum(last, minimum, out=minimum)
-    s = float(sd[0])
-    lower = (_log_ratio(contract.barrier, model.spot) - mu[0] - minimum) / s
-    upper = (_log_ratio(contract.strike, model.spot) - mu[0] - last) / s
+    return _limits(model, contract, last, minimum, last - minimum, mu[0], float(sd[0]))
+
+
+def _cycle_tail(n, steps, mu, s, rng):
+    """Sample (M, R−M) by random permutation cycles. See docs/BARRIER_CYCLES.md."""
+    minimum, recovery = np.zeros((2, n))
+    live = np.arange(n)
+    remaining = np.full(n, steps)
+    choices = 0
+    while len(live):
+        lengths = rng.integers(1, remaining, endpoint=True)
+        moves = mu * lengths + s * np.sqrt(lengths) * rng.standard_normal(len(live))
+        minimum[live] += np.minimum(moves, 0.)
+        recovery[live] += np.maximum(moves, 0.)
+        choices += len(live)
+        remaining -= lengths
+        keep = remaining > 0
+        live, remaining = live[keep], remaining[keep]
+    return minimum, recovery, choices
+
+
+def _limits(model, contract, last, minimum, recovery, mu, s):
+    lower = (_log_ratio(contract.barrier, model.spot) - mu - minimum) / s
+    upper = (_log_ratio(contract.strike, model.spot) - mu - last) / s
     # Compute the width independently of spot to avoid subtracting two close
     # standardized limits in a path with almost no profitable outcomes.
-    gap = _log_ratio(contract.strike, contract.barrier) - (last - minimum)
+    gap = _log_ratio(contract.strike, contract.barrier) - recovery
     return lower, upper, gap, s
 
 
@@ -167,24 +189,43 @@ def estimate_barrier_gamma(model, contract, *, n_paths, seed, method="conditiona
 
     One observation is an independent vector of increments. Conditional
     sampling draws m-1 normals per path, versus m for the score method.
-    With one date the conditional estimate is deterministic and draws none.
+    For equally spaced dates, "cycles" samples the same conditional law
+    with one normal and one bounded integer choice per permutation cycle.
+    Changing its block size changes the stream. With one date both forms
+    of conditional sampling are deterministic and use no draws.
     """
     _validate_model_contract(model, contract)
     _validate_count(n_paths, "Paths")
     _validate_count(block_size, "Block size", 1)
-    if method not in ("conditional", "score"):
-        raise ValueError("Expected 'conditional' or 'score'")
+    if method not in ("conditional", "score", "cycles"):
+        raise ValueError("Expected 'conditional', 'score' or 'cycles'")
     score = method == "score"
     columns = len(contract.monitoring_times) - int(not score)
     rng = np.random.default_rng(seed)
     moments = _VectorMoments(3)
+    choices = 0
+    if method == "cycles" and columns:
+        dt, drift, sd = _steps(model, contract)
+        tolerance = 8 * np.finfo(float).eps * contract.maturity
+        if np.any(np.abs(dt - contract.maturity / len(dt)) > tolerance):
+            raise ValueError("Cycle sampling requires equally spaced monitoring dates")
+        mu, s = float(drift[0]), float(sd[0])
+        if not math.isfinite(mu) or not math.isfinite(s) or s <= 0:
+            raise ValueError("Unrepresentable transition parameters")
     with np.errstate(over="raise", invalid="raise", divide="raise"):
         if not columns:
             endpoints = _endpoints(model, contract, np.empty((1, 0)))
             values = _integrated(model, contract, endpoints)[:, 0]
             return BarrierGammaEstimate(method, *map(float, values), 0., 0., 0., 0, 0)
         for start in range(0, n_paths, block_size):
-            z = rng.standard_normal((min(block_size, n_paths - start), columns))
+            n = min(block_size, n_paths - start)
+            if method == "cycles":
+                minimum, recovery, count = _cycle_tail(n, columns, mu, s, rng)
+                endpoints = _limits(model, contract, minimum + recovery, minimum, recovery, mu, s)
+                moments.update(*_integrated(model, contract, endpoints))
+                choices += count
+                continue
+            z = rng.standard_normal((n, columns))
             endpoints = _endpoints(model, contract, z[:, int(score):])
             if score:
                 values = _sampled(model, contract, endpoints, z[:, 0])
@@ -193,5 +234,5 @@ def estimate_barrier_gamma(model, contract, *, n_paths, seed, method="conditiona
             moments.update(*values)
     return BarrierGammaEstimate(
         method, *map(float, moments.mean), *map(float, moments.standard_errors()),
-        moments.n, moments.n * columns
+        moments.n, choices if method == "cycles" else moments.n * columns, choices
     )

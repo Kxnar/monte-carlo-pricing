@@ -1,12 +1,13 @@
 """Independent integration of the first move, including discarded paths."""
 
+import itertools
 import math
 import unittest
 
 import numpy as np
 
 from mcpricing.barrier import DownAndOutPut, barrier_put_reference, estimate_likelihood_ratio
-from mcpricing.barrier_gamma import estimate_barrier_gamma, paired_observations
+from mcpricing.barrier_gamma import _cycle_tail, estimate_barrier_gamma, paired_observations
 from mcpricing.gbm import GBM
 
 try:
@@ -136,6 +137,55 @@ class BarrierGammaTests(unittest.TestCase):
                 self.assertLess(abs(getattr(result, name)-getattr(ref, name)), 5*getattr(result, name+"_se"))
             self.assertEqual(result.independent_samples, 50003)
             self.assertEqual(result.normal_draws, 50003 * (4 if method == "score" else 3))
+
+    def test_cycle_minimum_and_endpoint_joint_law(self):
+        # Enumerate the four-step walk on fair +/-1 increments. Here each
+        # permutation supplies its cycle lengths and each coin sequence
+        # supplies the block sums, replacing Gaussian sums in the sampler.
+        from collections import Counter
+        direct, transformed = Counter(), Counter()
+        n = 4
+
+        class Enumerated:
+            def integers(self, low, high, endpoint):
+                if low != 1 or high[0] != len(remaining) or not endpoint:
+                    raise AssertionError("Cycle length range must include all remaining sizes")
+                j = min(remaining)
+                length = 0
+                while j in remaining:
+                    remaining.remove(j)
+                    j = permutation[j]
+                    length += 1
+                self.length = length
+                return np.array([length])
+
+            def standard_normal(self, size):
+                move = sum(itertools.islice(coins, self.length))
+                return np.array([move / math.sqrt(self.length)])
+
+        for moves in itertools.product((-1, 1), repeat=n):
+            minimum = min(0, min(np.cumsum(moves)))
+            direct[minimum, sum(moves)] += math.factorial(n)
+            for permutation in itertools.permutations(range(n)):
+                remaining, coins = set(range(n)), iter(moves)
+                m, recovery, _ = _cycle_tail(1, n, 0., 1., Enumerated())
+                transformed[round(m[0]), round(m[0] + recovery[0])] += 1
+        self.assertEqual(direct, transformed)
+
+    def test_cycle_sampler_draw_cost_and_greeks(self):
+        with self.assertRaisesRegex(ValueError, "equally spaced"):
+            estimate_barrier_gamma(self.model, self.put, n_paths=10, seed=1, method="cycles")
+        for m in (1, 2, 12, 52):
+            contract = DownAndOutPut(105, 86, tuple(np.linspace(0., 1., m + 1)[1:]), 1.)
+            result = estimate_barrier_gamma(self.model, contract, n_paths=32768, seed=9100 + m,
+                                            method="cycles")
+            expected = sum(1 / i for i in range(1, m))
+            self.assertAlmostEqual(result.normal_draws / 32768, expected, delta=.05)
+            self.assertEqual(result.normal_draws, result.integer_choices)
+            ref = barrier_put_reference(self.model, contract)
+            for name in ("price", "delta", "gamma"):
+                self.assertAlmostEqual(getattr(result, name), getattr(ref, name),
+                                       delta=5*getattr(result, name+"_se") + 5e-13)
 
     def test_validation(self):
         for args in (dict(method="invalid"), dict(block_size=0), dict(block_size=True)):
